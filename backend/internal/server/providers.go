@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -153,13 +154,13 @@ func (a OpenAICompatibleAdapter) Chat(ctx context.Context, provider Provider, pr
 func (a OpenAICompatibleAdapter) ChatStream(ctx context.Context, provider Provider, providerModel string, req ChatCompletionRequest, w io.Writer) (Usage, error) {
 	req.Model = providerModel
 	req.Stream = true
+	req.StreamOptions = &StreamOptions{IncludeUsage: true}
 	resp, err := a.doRaw(ctx, provider, http.MethodPost, "/chat/completions", req)
 	if err != nil {
 		return Usage{}, err
 	}
 	defer resp.Body.Close()
-	_, err = io.Copy(w, resp.Body)
-	return Usage{}, err
+	return streamSSEAndExtractUsage(resp.Body, w)
 }
 
 func (a OpenAICompatibleAdapter) Responses(ctx context.Context, provider Provider, providerModel string, req ResponsesRequest) (any, Usage, error) {
@@ -256,13 +257,13 @@ func (a AzureOpenAIAdapter) Chat(ctx context.Context, provider Provider, provide
 func (a AzureOpenAIAdapter) ChatStream(ctx context.Context, provider Provider, providerModel string, req ChatCompletionRequest, w io.Writer) (Usage, error) {
 	req.Model = providerModel
 	req.Stream = true
+	req.StreamOptions = &StreamOptions{IncludeUsage: true}
 	resp, err := a.doRaw(ctx, provider, providerModel, "/chat/completions", req)
 	if err != nil {
 		return Usage{}, err
 	}
 	defer resp.Body.Close()
-	_, err = io.Copy(w, resp.Body)
-	return Usage{}, err
+	return streamSSEAndExtractUsage(resp.Body, w)
 }
 
 func (a AzureOpenAIAdapter) Responses(ctx context.Context, provider Provider, providerModel string, req ResponsesRequest) (any, Usage, error) {
@@ -752,6 +753,42 @@ func deterministicEmbedding(text string, dims int) []float64 {
 		vector[idx] = math.Round((vector[idx]/norm)*1_000_000) / 1_000_000
 	}
 	return vector
+}
+
+// streamSSEAndExtractUsage copies SSE lines from src to dst line by line,
+// extracting token usage from the last chunk that carries it.
+func streamSSEAndExtractUsage(src io.Reader, dst io.Writer) (Usage, error) {
+	scanner := bufio.NewScanner(src)
+	// ponytail: 1MB line buffer, enough for any single SSE data payload
+	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	var lastUsage Usage
+	for scanner.Scan() {
+		line := scanner.Text()
+		if _, err := io.WriteString(dst, line+"\n"); err != nil {
+			return lastUsage, err
+		}
+		if u, ok := parseSSEUsageLine(line); ok {
+			lastUsage = u
+		}
+	}
+	return lastUsage, scanner.Err()
+}
+
+func parseSSEUsageLine(line string) (Usage, bool) {
+	const prefix = "data: "
+	if !strings.HasPrefix(line, prefix) {
+		return Usage{}, false
+	}
+	payload := strings.TrimPrefix(line, prefix)
+	if payload == "[DONE]" {
+		return Usage{}, false
+	}
+	var chunk map[string]any
+	if err := json.Unmarshal([]byte(payload), &chunk); err != nil {
+		return Usage{}, false
+	}
+	usage := usageFromMap(chunk)
+	return usage, usage.TotalTokens > 0
 }
 
 func joinURL(base string, endpoint string) string {
