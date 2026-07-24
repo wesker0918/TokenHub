@@ -281,6 +281,7 @@ export function modelBrandIconSource(category: string) {
     llama: "/model-icons/llama.svg",
     mistral: "/model-icons/mistral.svg",
     grok: "/model-icons/grok.svg",
+    xiaomi: "/model-icons/xiaomi.png",
   };
   return sources[category] ?? "";
 }
@@ -290,7 +291,7 @@ export function modelDisplayTitle(model: Model) {
 }
 
 export function modelCatalogPriceValue(value: number | undefined) {
-  return value && value > 0 ? `$${modelCatalogMoney(value)}` : "-";
+  return value && value > 0 ? `¥${modelCatalogMoney(value)}` : "-";
 }
 
 export function modelCatalogMoney(value: number) {

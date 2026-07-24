@@ -8,7 +8,7 @@ import { genericResourceConfig } from "./generic-config";
 import { adminUserConfig, alertDeliveryConfig, alertEventConfig, alertRuleConfig, approvalConfig, approvalFlowConfig, costCenterConfig, downloadSQLiteBackup, reportConfig, restoreSQLiteBackup } from "./governance-config";
 import { adminDelete, adminFetch, adminMutate, identityProviderPayload, notificationChannelPayload } from "./payloads";
 import { apiKeyConfig, projectConfig, projectMemberConfig } from "./project-key-config";
-import { modelConfig, providerConfig, routeConfig } from "./provider-model-config";
+import { modelCatalogConfig, modelConfig, providerConfig, routeConfig } from "./provider-model-config";
 import { StatusPill } from "../shared/ui";
 import { identityProviderIconOptions, identityProviderInitialFormValues, identityProviderTemplateOptions } from "../shell/auth";
 
@@ -23,6 +23,7 @@ function createResourceConfigs(): Partial<Record<ViewKey, ResourceConfig<any>>> 
   return {
   providers: providerConfig(),
   models: modelConfig(),
+  "model-catalog": modelCatalogConfig(),
   routes: routeConfig(),
   projects: projectConfig(),
   "project-members": projectMemberConfig(),
@@ -36,8 +37,8 @@ function createResourceConfigs(): Partial<Record<ViewKey, ResourceConfig<any>>> 
     { key: "monthly_requests", label: "月请求", type: "number" },
     { key: "daily_tokens", label: "日 Token", type: "number" },
     { key: "monthly_tokens", label: "月 Token", type: "number" },
-    { key: "daily_cost_usd", label: "日成本 USD", type: "number" },
-    { key: "monthly_cost_usd", label: "月成本 USD", type: "number" },
+    { key: "daily_cost_usd", label: "日成本 ¥", type: "number" },
+    { key: "monthly_cost_usd", label: "月成本 ¥", type: "number" },
     { key: "max_concurrency", label: "最大并发", type: "number" },
   ]),
   "cost-centers": costCenterConfig(),

@@ -131,6 +131,11 @@ export function modelPayload(values: Record<string, string>) {
   payload.supported_parameters = splitList(values.supported_parameters);
   payload.input_modalities = splitList(values.input_modalities);
   payload.output_modalities = splitList(values.output_modalities);
+  if (values.metadata) {
+    try { payload.metadata = JSON.parse(values.metadata); } catch { delete payload.metadata; }
+  } else {
+    delete payload.metadata;
+  }
   return payload;
 }
 
@@ -281,8 +286,8 @@ export function projectQuotaSummary(data: AppData, project: Project) {
     quotaSummaryPart(quota, "monthly_requests", "月请求"),
     quotaSummaryPart(quota, "daily_tokens", "日 Token"),
     quotaSummaryPart(quota, "monthly_tokens", "月 Token"),
-    quotaSummaryPart(quota, "daily_cost_usd", "日成本", "$"),
-    quotaSummaryPart(quota, "monthly_cost_usd", "月成本", "$"),
+    quotaSummaryPart(quota, "daily_cost_usd", "日成本", "¥"),
+    quotaSummaryPart(quota, "monthly_cost_usd", "月成本", "¥"),
     quotaSummaryPart(quota, "max_concurrency", "并发"),
   ].filter(Boolean);
   return parts.slice(0, 2).join(" · ") || "不限额";

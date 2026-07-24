@@ -14,6 +14,7 @@ export function emptyData(): AppData {
     providers: [],
     providerResources: [],
     models: [],
+    modelCatalogs: [],
     routes: [],
     logs: [],
     auditEvents: [],
@@ -462,8 +463,8 @@ export function modelCatalogFilterLabel(categories: Array<{ key: string; label: 
 }
 
 export function priceMetric(value: number | undefined) {
-  if (!value) return "$-";
-  return `$${formatMoney(value)}/Mt`;
+  if (!value) return "¥-";
+  return `¥${formatMoney(value)}/Mt`;
 }
 
 export function modelCategory(model: Model | ProviderCatalogModel | undefined) {
@@ -530,5 +531,6 @@ export function inferModelCategoryText(value: string) {
   if (normalized.includes("llama")) return "llama";
   if (normalized.includes("mistral")) return "mistral";
   if (normalized.includes("grok") || normalized.includes("xai")) return "grok";
+  if (normalized.includes("xiaomi")) return "xiaomi";
   return "custom";
 }

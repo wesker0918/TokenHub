@@ -360,7 +360,7 @@ export function RequestDetailPanel({
           <UsageStat label="输入" value={compactNumber(usageTotals.input_tokens)} />
           <UsageStat label="输出" value={compactNumber(usageTotals.output_tokens)} />
           <UsageStat label="总量" value={compactNumber(usageTotals.total_tokens)} />
-          <UsageStat label="估算成本" value={`$${formatMoney(usageTotals.estimated_cost_usd)}`} />
+          <UsageStat label="估算成本" value={`¥${formatMoney(usageTotals.estimated_cost_usd)}`} />
         </div>
       </div>
 

@@ -132,6 +132,7 @@ func TestGatewayModelsExposeJieKouCompatibleFields(t *testing.T) {
 	if model.Created <= 0 || model.Object != "model" || model.OwnedBy != "tokenhub" {
 		t.Fatalf("unexpected model identity fields: %+v", model)
 	}
+	// Demo data overrides catalog values via AddModel.
 	if model.InputTokenPricePerM != 4000 || model.OutputTokenPricePerM != 16000 {
 		t.Fatalf("unexpected jiekou-compatible price fields: %+v", model)
 	}

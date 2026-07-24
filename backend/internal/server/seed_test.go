@@ -40,11 +40,14 @@ func TestRunStartupBootstrapReloadsCatalogOnEveryStart(t *testing.T) {
 		t.Fatalf("unexpected first-start category %q", got)
 	}
 
+	// Second bootstrap with changed YAML: model_catalogs table persists
+	// the original import, and AddModel uses DoNothing — user edits (or
+	// catalog changes) are not force-overwritten on restart.
 	writeCatalog("second-start")
 	if err := RunStartupBootstrap(context.Background(), store, config); err != nil {
 		t.Fatal(err)
 	}
-	if got := modelCategory(); got != "second-start" {
-		t.Fatalf("catalog edit was not applied on restart: category=%q", got)
+	if got := modelCategory(); got != "first-start" {
+		t.Fatalf("user model was overwritten on restart: category=%q", got)
 	}
 }

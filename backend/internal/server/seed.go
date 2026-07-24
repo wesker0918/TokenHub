@@ -184,15 +184,77 @@ func pruneProviderImportedModelCatalog(store Store) {
 	}
 }
 
+// seedDefaultModelCatalog imports YAML into model_catalogs on first run and seeds
+// the runtime models table. On subsequent startups it is a no-op — all management
+// happens through the model-catalog CRUD page.
 func seedDefaultModelCatalog(store Store, catalogFile string) error {
+	if len(store.ListModelCatalogs()) > 0 {
+		return nil
+	}
+	if err := importModelCatalogFromYAML(store, catalogFile); err != nil {
+		return fmt.Errorf("import model catalog from yaml: %w", err)
+	}
+	for _, entry := range store.ListModelCatalogs() {
+		store.AddModel(buildModelFromCatalogEntry(entry))
+	}
+	return nil
+}
+
+func importModelCatalogFromYAML(store Store, catalogFile string) error {
 	models, err := defaultModelCatalog(catalogFile)
 	if err != nil {
 		return err
 	}
 	for _, model := range models {
-		store.AddModel(model)
+		store.AddModelCatalog(ModelCatalog{
+			Name:                   model.Name,
+			Title:                  model.Metadata["title"],
+			Description:            model.Metadata["description"],
+			Category:               model.Category,
+			Family:                 model.Family,
+			Modality:               model.Modality,
+			ContextWindow:          model.ContextWindow,
+			InputPriceUSDPer1M:     model.InputPriceUSDPer1M,
+			OutputPriceUSDPer1M:    model.OutputPriceUSDPer1M,
+			EmbeddingPriceUSDPer1M: model.EmbeddingPriceUSDPer1M,
+			InputModalities:        model.InputModalities,
+			OutputModalities:       model.OutputModalities,
+			Capabilities:           model.Capabilities,
+			SupportedParameters:    model.SupportedParameters,
+			Metadata:               model.Metadata,
+		})
 	}
 	return nil
+}
+
+func buildModelFromCatalogEntry(entry ModelCatalog) Model {
+	model := Model{
+		ID:                     entry.Name,
+		Name:                   entry.Name,
+		Category:               entry.Category,
+		Family:                 entry.Family,
+		Modality:               entry.Modality,
+		ContextWindow:          entry.ContextWindow,
+		InputPriceUSDPer1M:     entry.InputPriceUSDPer1M,
+		OutputPriceUSDPer1M:    entry.OutputPriceUSDPer1M,
+		EmbeddingPriceUSDPer1M: entry.EmbeddingPriceUSDPer1M,
+		InputModalities:        entry.InputModalities,
+		OutputModalities:       entry.OutputModalities,
+		Capabilities:           entry.Capabilities,
+		SupportedParameters:    entry.SupportedParameters,
+		Metadata:               entry.Metadata,
+		Status:                 StatusActive,
+	}
+	if model.Category == "" {
+		model.Category = "custom"
+	}
+	if model.Family == "" {
+		model.Family = model.Category
+	}
+	if model.Modality == "" {
+		model.Modality = "chat"
+	}
+	return model
 }
 
 func seedDefaultOrgResources(store Store) {

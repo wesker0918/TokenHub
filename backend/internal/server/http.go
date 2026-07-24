@@ -102,6 +102,8 @@ func (s *Server) routes() {
 	s.mux.HandleFunc("/api/admin/provider-resources/", s.handleAdminProviderResourceNested)
 	s.mux.HandleFunc("/api/admin/models", s.handleAdminModels)
 	s.mux.HandleFunc("/api/admin/models/", s.handleAdminModelItem)
+	s.mux.HandleFunc("/api/admin/model-catalog", s.handleAdminModelCatalog)
+	s.mux.HandleFunc("/api/admin/model-catalog/", s.handleAdminModelCatalogItem)
 	s.mux.HandleFunc("/api/admin/routing-rules", s.handleAdminRoutes)
 	s.mux.HandleFunc("/api/admin/routing-rules/", s.handleAdminRouteItem)
 	s.mux.HandleFunc("/api/admin/resources/", s.handleAdminResources)
@@ -1885,12 +1887,17 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 	summary["route_count"] = len(routes)
 	summary["active_route_count"] = activeRoutes
 	summary["user_count"] = len(s.filterAdminUsersForUser(user, s.store.ListAdminUsers()))
+	modelCatalogs := []ModelCatalog{}
+	if s.canViewGlobalOperations(user) {
+		modelCatalogs = s.store.ListModelCatalogs()
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"summary":            summary,
 		"projects":           s.filterProjectsForUser(user, s.store.ListProjects()),
 		"providers":          providers,
 		"provider_resources": providerResources,
 		"models":             models,
+		"model_catalogs":     modelCatalogs,
 		"alerts":             alerts,
 	})
 }
@@ -2674,8 +2681,8 @@ func (s *Server) handleAdminProviderCatalogItem(w http.ResponseWriter, r *http.R
 		writeError(w, r, NewHTTPError(405, "method_not_allowed", "Method not allowed"))
 		return
 	}
-	id := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/admin/provider-catalog/"), "/")
-	if id == "" || strings.Contains(id, "/") {
+	id := extractRawPathSuffix(r, "/api/admin/provider-catalog/")
+	if id == "" {
 		writeError(w, r, NewHTTPError(404, "not_found", "Not found"))
 		return
 	}
@@ -3170,8 +3177,8 @@ func (s *Server) handleAdminModelItem(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	modelName := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/admin/models/"), "/")
-	if modelName == "" || strings.Contains(modelName, "/") {
+	modelName := extractRawPathSuffix(r, "/api/admin/models/")
+	if modelName == "" {
 		writeError(w, r, NewHTTPError(404, "not_found", "Not found"))
 		return
 	}
@@ -3195,6 +3202,64 @@ func (s *Server) handleAdminModelItem(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		s.recordAdminAudit(r, user, "delete", "model", modelName, "", nil)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		writeError(w, r, NewHTTPError(405, "method_not_allowed", "Method not allowed"))
+	}
+}
+
+func (s *Server) handleAdminModelCatalog(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireAdmin(w, r, "model", r.Method)
+	if !ok {
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		writeJSON(w, http.StatusOK, map[string]any{"data": s.store.ListModelCatalogs()})
+	case http.MethodPost:
+		var entry ModelCatalog
+		if err := decodeJSON(r, &entry); err != nil {
+			writeError(w, r, NewHTTPError(400, "invalid_request", err.Error()))
+			return
+		}
+		catalog := s.store.AddModelCatalog(entry)
+		s.recordAdminAudit(r, user, "create", "model_catalog", catalog.Name, "", catalog)
+		writeJSON(w, http.StatusCreated, catalog)
+	default:
+		writeError(w, r, NewHTTPError(405, "method_not_allowed", "Method not allowed"))
+	}
+}
+
+func (s *Server) handleAdminModelCatalogItem(w http.ResponseWriter, r *http.Request) {
+	user, ok := s.requireAdmin(w, r, "model", r.Method)
+	if !ok {
+		return
+	}
+	name := extractRawPathSuffix(r, "/api/admin/model-catalog/")
+	if name == "" {
+		writeError(w, r, NewHTTPError(404, "not_found", "Not found"))
+		return
+	}
+	switch r.Method {
+	case http.MethodPatch:
+		var patch ModelCatalog
+		if err := decodeJSON(r, &patch); err != nil {
+			writeError(w, r, NewHTTPError(400, "invalid_request", err.Error()))
+			return
+		}
+		updated, err := s.store.UpdateModelCatalog(name, patch)
+		if err != nil {
+			writeError(w, r, err)
+			return
+		}
+		s.recordAdminAudit(r, user, "update", "model_catalog", name, "", updated)
+		writeJSON(w, http.StatusOK, updated)
+	case http.MethodDelete:
+		if err := s.store.DeleteModelCatalog(name); err != nil {
+			writeError(w, r, err)
+			return
+		}
+		s.recordAdminAudit(r, user, "delete", "model_catalog", name, "", nil)
 		w.WriteHeader(http.StatusNoContent)
 	default:
 		writeError(w, r, NewHTTPError(405, "method_not_allowed", "Method not allowed"))
@@ -6251,6 +6316,21 @@ func bearerToken(r *http.Request) string {
 		return ""
 	}
 	return strings.TrimSpace(strings.TrimPrefix(auth, "Bearer "))
+}
+
+// extractRawPathSuffix extracts the path segment after prefix, using RawPath
+// when available to preserve encoded slashes (e.g. model names containing "/").
+func extractRawPathSuffix(r *http.Request, prefix string) string {
+	path := r.URL.Path
+	if r.URL.RawPath != "" {
+		path = r.URL.RawPath
+	}
+	suffix := strings.Trim(strings.TrimPrefix(path, prefix), "/")
+	decoded, err := url.PathUnescape(suffix)
+	if err != nil {
+		return suffix
+	}
+	return decoded
 }
 
 func decodeJSON(r *http.Request, target any) error {

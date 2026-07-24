@@ -76,6 +76,7 @@ export const adminNavGroups: NavGroup[] = [
     items: [
       { view: "providers", label: "Provider 渠道", icon: Server },
       { view: "models", label: "模型目录", icon: Boxes },
+      { view: "model-catalog", label: "系统模型目录", icon: Database },
       { view: "routes", label: "路由策略", icon: Gauge },
     ],
   },
@@ -253,7 +254,7 @@ export function defaultViewForRole(user: AdminUser): ViewKey {
 }
 
 export const topSearchPreferredViews: Record<AppRole, ViewKey[]> = {
-  admin: ["overview", "providers", "routes", "models", "projects", "api-keys", "usage", "settings"],
+  admin: ["overview", "providers", "routes", "models", "model-catalog", "projects", "api-keys", "usage", "settings"],
   security: ["overview", "audit", "alert-events", "security-policies", "usage", "gateway"],
   team_leader: ["overview", "projects", "api-keys", "usage", "billing", "gateway"],
   user: ["overview", "gateway", "playground", "models", "api-keys", "usage"],

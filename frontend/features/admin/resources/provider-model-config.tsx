@@ -221,9 +221,9 @@ export function modelConfig(): ResourceConfig<Model> {
       { key: "family", label: "系列", required: true },
       { key: "modality", label: "能力", type: "select", options: ["chat", "embedding", "image", "video", "audio", "ocr", "rerank"], required: true },
       { key: "context_window", label: "上下文窗口", type: "number" },
-      { key: "input_price_usd_per_1m", label: "输入价 USD/1M", type: "number" },
-      { key: "output_price_usd_per_1m", label: "输出价 USD/1M", type: "number" },
-      { key: "embedding_price_usd_per_1m", label: "Embedding 价 USD/1M", type: "number" },
+      { key: "input_price_usd_per_1m", label: "输入价 ¥/1M", type: "number" },
+      { key: "output_price_usd_per_1m", label: "输出价 ¥/1M", type: "number" },
+      { key: "embedding_price_usd_per_1m", label: "Embedding 价 ¥/1M", type: "number" },
       { key: "capabilities", label: "能力标签，逗号分隔" },
       { key: "supported_parameters", label: "支持参数，逗号分隔" },
       { key: "status", label: "状态", type: "select", options: ["active", "disabled"], required: true },
@@ -243,6 +243,44 @@ export function modelConfig(): ResourceConfig<Model> {
       },
     ],
     toForm: (item) => modelToForm(item),
+  };
+}
+
+export function modelCatalogConfig(): ResourceConfig<any> {
+  return {
+    view: "model-catalog",
+    title: "系统模型目录",
+    eyebrow: "模型初始化种子数据",
+    description: "管理系统初始化的种子模型数据。修改后需重启服务生效。",
+    createLabel: "新增模型种子",
+    columns: [
+      { key: "name", label: "模型名" },
+      { key: "category", label: "模型类型", render: (item: any) => modelCategoryLabel(modelCategory(item)) },
+      { key: "family", label: "系列" },
+      { key: "modality", label: "能力" },
+      { key: "price", label: "目录计价", render: (item: any) => modelPriceSummary(item) },
+    ],
+    fields: [
+      { key: "name", label: "模型名", required: true },
+      { key: "title", label: "标题" },
+      { key: "description", label: "描述" },
+      { key: "category", label: "模型类型", type: "select", options: modelCategoryFormOptions(), required: true },
+      { key: "family", label: "系列", required: true },
+      { key: "modality", label: "能力", type: "select", options: ["chat", "embedding", "image", "video", "audio", "ocr", "rerank"], required: true },
+      { key: "context_window", label: "上下文窗口", type: "number" },
+      { key: "max_output_tokens", label: "最大输出 Token", type: "number" },
+      { key: "input_price_usd_per_1m", label: "输入价 ¥/1M", type: "number" },
+      { key: "output_price_usd_per_1m", label: "输出价 ¥/1M", type: "number" },
+      { key: "embedding_price_usd_per_1m", label: "Embedding 价 ¥/1M", type: "number" },
+      { key: "capabilities", label: "能力标签，逗号分隔" },
+      { key: "supported_parameters", label: "支持参数，逗号分隔" },
+      { key: "input_modalities", label: "输入模态，逗号分隔" },
+      { key: "output_modalities", label: "输出模态，逗号分隔" },
+    ],
+    list: (ctx) => ctx.modelCatalogs as unknown as any[],
+    create: (ctx, values: Record<string, string>) => adminMutate(ctx, "/api/admin/model-catalog", "POST", modelPayload(values)),
+    update: (ctx, item: any, values: Record<string, string>) => adminMutate(ctx, `/api/admin/model-catalog/${encodeURIComponent(item.name)}`, "PATCH", modelPayload(values)),
+    remove: (ctx, item: any) => adminDelete(ctx, `/api/admin/model-catalog/${encodeURIComponent(item.name)}`),
   };
 }
 

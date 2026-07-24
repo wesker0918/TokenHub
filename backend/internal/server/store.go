@@ -102,6 +102,10 @@ type Store interface {
 	ListModels() []Model
 	UpdateModel(name string, patch Model) (Model, error)
 	DeleteModel(name string) error
+	ListModelCatalogs() []ModelCatalog
+	AddModelCatalog(item ModelCatalog) ModelCatalog
+	UpdateModelCatalog(name string, patch ModelCatalog) (ModelCatalog, error)
+	DeleteModelCatalog(name string) error
 	AddRoute(route ModelRoute) ModelRoute
 	ListRoutes() []ModelRoute
 	UpdateRoute(id string, patch ModelRoute) (ModelRoute, error)
@@ -386,6 +390,7 @@ func NewStoreWithDialect(databaseURL string, config Config) (*GormStore, error) 
 			&Provider{},
 			&ProviderResource{},
 			&Model{},
+			&ModelCatalog{},
 			&ModelRoute{},
 			&QuotaBucket{},
 			&InFlightLease{},
@@ -1858,13 +1863,19 @@ func (s *GormStore) AddModel(model Model) Model {
 	if model.CreatedAt.IsZero() {
 		model.CreatedAt = time.Now().UTC()
 	}
+	// ponytail: skip seed import for models the user intentionally deleted
+	var existing Model
+	if s.db.Where("name = ? AND status = ?", model.Name, "deleted").First(&existing).Error == nil {
+		return existing
+	}
 	_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&model).Error
+	return model
 	return model
 }
 
 func (s *GormStore) ListModels() []Model {
 	var items []Model
-	_ = s.db.Order("name asc").Find(&items).Error
+	_ = s.db.Where("status != ?", "deleted").Order("name asc").Find(&items).Error
 	return items
 }
 
@@ -1887,6 +1898,9 @@ func (s *GormStore) UpdateModel(name string, patch Model) (Model, error) {
 		}
 		if patch.Family != "" {
 			model.Family = patch.Family
+		}
+		if patch.Category != "" {
+			model.Category = patch.Category
 		}
 		if patch.Modality != "" {
 			model.Modality = patch.Modality
@@ -1946,8 +1960,45 @@ func (s *GormStore) DeleteModel(name string) error {
 		if err := tx.Where("model_name = ?", name).Delete(&ModelRoute{}).Error; err != nil {
 			return err
 		}
-		return tx.Delete(&model).Error
+		return tx.Model(&model).Update("status", "deleted").Error
 	})
+}
+
+func (s *GormStore) ListModelCatalogs() []ModelCatalog {
+	var items []ModelCatalog
+	_ = s.db.Order("name asc").Find(&items).Error
+	return items
+}
+
+func (s *GormStore) AddModelCatalog(item ModelCatalog) ModelCatalog {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if item.CreatedAt.IsZero() {
+		item.CreatedAt = time.Now().UTC()
+	}
+	_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&item).Error
+	return item
+}
+
+func (s *GormStore) UpdateModelCatalog(name string, patch ModelCatalog) (ModelCatalog, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var item ModelCatalog
+	if err := s.db.First(&item, "name = ?", name).Error; err != nil {
+		return item, notFound(err, "model_catalog_not_found", "Model catalog entry not found")
+	}
+	s.db.Model(&item).Updates(patch)
+	s.db.First(&item, "name = ?", name)
+	return item, nil
+}
+
+func (s *GormStore) DeleteModelCatalog(name string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.db.First(&ModelCatalog{}, "name = ?", name).Error; err != nil {
+		return notFound(err, "model_catalog_not_found", "Model catalog entry not found")
+	}
+	return s.db.Where("name = ?", name).Delete(&ModelCatalog{}).Error
 }
 
 func (s *GormStore) AddRoute(route ModelRoute) ModelRoute {

@@ -148,6 +148,28 @@ type Model struct {
 	CreatedAt              time.Time         `json:"created_at"`
 }
 
+// ModelCatalog is the system model catalog, persisted in model_catalogs table.
+// It serves as the seed source for the runtime models table on startup.
+type ModelCatalog struct {
+	Name                   string            `json:"name" gorm:"primaryKey"`
+	Title                  string            `json:"title,omitempty"`
+	Description            string            `json:"description,omitempty"`
+	Category               string            `json:"category,omitempty" gorm:"index"`
+	Family                 string            `json:"family,omitempty"`
+	Modality               string            `json:"modality"`
+	ContextWindow          int64             `json:"context_window"`
+	MaxOutputTokens        int64             `json:"max_output_tokens,omitempty"`
+	InputPriceUSDPer1M     float64           `json:"input_price_usd_per_1m"`
+	OutputPriceUSDPer1M    float64           `json:"output_price_usd_per_1m"`
+	EmbeddingPriceUSDPer1M float64           `json:"embedding_price_usd_per_1m"`
+	InputModalities        []string          `json:"input_modalities,omitempty" gorm:"serializer:json"`
+	OutputModalities       []string          `json:"output_modalities,omitempty" gorm:"serializer:json"`
+	Capabilities           []string          `json:"capabilities,omitempty" gorm:"serializer:json"`
+	SupportedParameters    []string          `json:"supported_parameters,omitempty" gorm:"serializer:json"`
+	Metadata               map[string]string `json:"metadata,omitempty" gorm:"serializer:json"`
+	CreatedAt              time.Time         `json:"created_at"`
+}
+
 type ProviderCatalogModel struct {
 	ID                  string            `json:"id"`
 	Name                string            `json:"name"`

@@ -181,9 +181,9 @@ export function PlaygroundPanel({
             <span>
               {contextWindow ? `${formatNumber(contextWindow)} ${tx("上下文")}` : `${tx("上下文")} -`}
               <em />
-              ${formatMoney(inputPrice)}/Mt {tx("输入")}
+              ¥{formatMoney(inputPrice)}/Mt {tx("输入")}
               <em />
-              ${formatMoney(outputPrice)}/Mt {tx("输出")}
+              ¥{formatMoney(outputPrice)}/Mt {tx("输出")}
               {canViewRoutes ? (
                 <>
                   <em />

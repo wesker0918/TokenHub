@@ -451,6 +451,7 @@ export const modelCategoryLabels: Record<string, string> = {
   llama: "Llama",
   mistral: "Mistral",
   grok: "Grok",
+  xiaomi: "Xiaomi",
   custom: "自定义",
 };
 
@@ -469,6 +470,7 @@ export const preferredModelCategories = [
   "stepfun",
   "wanx",
   "grok",
+  "xiaomi",
   "paddlepaddle",
   "microsoft",
   "llama",

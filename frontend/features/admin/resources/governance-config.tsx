@@ -188,7 +188,7 @@ export function costCenterConfig(): ResourceConfig<AdminResource> {
     { key: "code", label: "成本中心编码", required: true },
     { key: "owner", label: "负责人" },
     { key: "department", label: "部门" },
-    { key: "monthly_budget_usd", label: "月预算 USD", type: "number" },
+    { key: "monthly_budget_usd", label: "月预算 ¥", type: "number" },
   ];
   return {
     ...genericResourceConfig("cost-centers", "成本中心", "企业内部部门、成本中心和预算归属配置", fields),
@@ -197,7 +197,7 @@ export function costCenterConfig(): ResourceConfig<AdminResource> {
       { key: "name", label: "名称" },
       { key: "department", label: "部门", render: (item) => stringifyValue(item.fields?.department) || "-" },
       { key: "owner", label: "负责人", render: (item) => stringifyValue(item.fields?.owner) || "-" },
-      { key: "monthly_budget_usd", label: "月预算", render: (item) => `$${formatMoney(numberFromUnknown(item.fields?.monthly_budget_usd))}` },
+      { key: "monthly_budget_usd", label: "月预算", render: (item) => `¥${formatMoney(numberFromUnknown(item.fields?.monthly_budget_usd))}` },
       { key: "status", label: "状态", render: (item) => <StatusPill status={item.status} /> },
     ],
   };
@@ -209,7 +209,7 @@ export function chargebackConfig(): ResourceConfig<AdminResource> {
     { key: "cost_center", label: "成本中心", required: true },
     { key: "project_id", label: "项目 ID" },
     { key: "team_id", label: "团队 ID" },
-    { key: "allocated_cost_usd", label: "分摊成本 USD", type: "number" },
+    { key: "allocated_cost_usd", label: "分摊成本 ¥", type: "number" },
     { key: "request_count", label: "请求数", type: "number" },
     { key: "total_tokens", label: "Token", type: "number" },
     { key: "allocation_rule", label: "分摊规则" },
@@ -221,7 +221,7 @@ export function chargebackConfig(): ResourceConfig<AdminResource> {
       { key: "cost_center", label: "成本中心", render: (item) => stringifyValue(item.fields?.cost_center) },
       { key: "project_id", label: "项目", render: (item) => stringifyValue(item.fields?.project_id) || "-" },
       { key: "team_id", label: "团队", render: (item) => stringifyValue(item.fields?.team_id) || "-" },
-      { key: "allocated_cost_usd", label: "分摊成本", render: (item) => `$${formatMoney(numberFromUnknown(item.fields?.allocated_cost_usd))}` },
+      { key: "allocated_cost_usd", label: "分摊成本", render: (item) => `¥${formatMoney(numberFromUnknown(item.fields?.allocated_cost_usd))}` },
       { key: "request_count", label: "请求", render: (item) => formatNumber(numberFromUnknown(item.fields?.request_count)) },
       { key: "total_tokens", label: "Token", render: (item) => compactNumber(numberFromUnknown(item.fields?.total_tokens)) },
       { key: "status", label: "状态", render: (item) => <StatusPill status={item.status} /> },
@@ -233,7 +233,7 @@ export function approvalFlowConfig(): ResourceConfig<AdminResource> {
   const fields: FieldConfig[] = [
     { key: "trigger", label: "触发条件", type: "select", options: ["api_key_create", "budget_change", "model_access", "quota_increase", "invoice_confirm", "invoice_reject"], required: true },
     { key: "approver_role", label: "审批角色", type: "select", options: ["admin", "project_admin", "security_admin"], required: true },
-    { key: "threshold_usd", label: "金额阈值 USD", type: "number" },
+    { key: "threshold_usd", label: "金额阈值 ¥", type: "number" },
     { key: "sla_hours", label: "SLA 小时", type: "number" },
   ];
   return {
@@ -242,7 +242,7 @@ export function approvalFlowConfig(): ResourceConfig<AdminResource> {
       { key: "name", label: "名称" },
       { key: "trigger", label: "触发条件", render: (item) => approvalTriggerLabel(stringifyValue(item.fields?.trigger)) },
       { key: "approver_role", label: "审批角色", render: (item) => roleLabel(stringifyValue(item.fields?.approver_role)) },
-      { key: "threshold_usd", label: "金额阈值", render: (item) => numberFromUnknown(item.fields?.threshold_usd) > 0 ? `$${formatMoney(numberFromUnknown(item.fields?.threshold_usd))}` : "不限" },
+      { key: "threshold_usd", label: "金额阈值", render: (item) => numberFromUnknown(item.fields?.threshold_usd) > 0 ? `¥${formatMoney(numberFromUnknown(item.fields?.threshold_usd))}` : "不限" },
       { key: "sla_hours", label: "SLA", render: (item) => numberFromUnknown(item.fields?.sla_hours) > 0 ? `${numberFromUnknown(item.fields?.sla_hours)}h` : "-" },
       { key: "status", label: "状态", render: (item) => <StatusPill status={item.status} /> },
     ],
@@ -288,7 +288,7 @@ export function invoiceConfig(): ResourceConfig<AdminResource> {
   const fields: FieldConfig[] = [
     { key: "period", label: "账期", required: true },
     { key: "cost_center", label: "成本中心", required: true },
-    { key: "amount_usd", label: "金额 USD", type: "number" },
+    { key: "amount_usd", label: "金额 ¥", type: "number" },
     { key: "invoice_note", label: "发票备注", type: "textarea" },
     { key: "confirmed_by", label: "确认人" },
     { key: "confirmed_at", label: "确认时间" },
@@ -301,7 +301,7 @@ export function invoiceConfig(): ResourceConfig<AdminResource> {
       { key: "name", label: "名称" },
       { key: "period", label: "账期", render: (item) => stringifyValue(item.fields?.period) },
       { key: "cost_center", label: "成本中心", render: (item) => stringifyValue(item.fields?.cost_center) },
-      { key: "amount_usd", label: "金额", render: (item) => `$${formatMoney(numberFromUnknown(item.fields?.amount_usd))}` },
+      { key: "amount_usd", label: "金额", render: (item) => `¥${formatMoney(numberFromUnknown(item.fields?.amount_usd))}` },
       { key: "invoice_note", label: "发票备注", render: (item) => stringifyValue(item.fields?.invoice_note) || "-" },
       { key: "confirmed_by", label: "确认人", render: (item) => stringifyValue(item.fields?.confirmed_by) || "-" },
       { key: "status", label: "状态", render: (item) => <StatusPill status={item.status} label={invoiceStatusLabel(item.status)} /> },
