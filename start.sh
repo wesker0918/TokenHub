@@ -74,12 +74,14 @@ start_litellm() {
     return
   fi
   local port="${LITELLM_PORT:-4000}"
+	  local db_url="${TOKENHUB_DATABASE_URL:-sqlite:///${ROOT_DIR#/}/backend/data/tokenhub.db}"
   local tokenhub_url="${TOKENHUB_API_BASE:-http://localhost:8080/v1}"
   local config="$ROOT_DIR/deploy/.litellm_dev_config.yaml"
   mkdir -p "$(dirname "$config")"
   cat > "$config" << LITELLM_YAML
 general_settings:
   master_key: ${LITELLM_MASTER_KEY:-sk-litellm-dev}
+	  database_url: ${db_url}
   forward_client_headers_to_llm_api: true
   forward_llm_provider_auth_headers: true
 model_list:

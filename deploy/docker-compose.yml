@@ -82,8 +82,10 @@ networks:
       - "${LITELLM_PORT:-4000}:4000"
     volumes:
       - ./litellm_config.yaml:/app/config.yaml:ro
+      - tokenhub-data:/app/data
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-litellm-change-me}
+      DATABASE_URL: ${TOKENHUB_DATABASE_URL:-sqlite:///app/data/tokenhub.db}
     depends_on:
       - tokenhub-backend
     networks:
