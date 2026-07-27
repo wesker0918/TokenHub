@@ -40,6 +40,9 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 
+# LiteLLM dev runtime
+deploy/.litellm_dev_config.yaml
+
 # OS / editors
 .DS_Store
 .idea/

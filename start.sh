@@ -69,13 +69,24 @@ kill_tree() {
 
 
 start_litellm() {
-  if ! command -v litellm >/dev/null 2>&1; then
-    log "litellm not found, skipping. Install: pip install 'litellm[proxy]'"
+  local venv_python="$ROOT_DIR/.venv/bin/python3"
+  local venv_litellm="$ROOT_DIR/.venv/bin/litellm"
+  local venv_prisma="$ROOT_DIR/.venv/bin/prisma"
+  local lite_schema
+  lite_schema="$("$venv_python" -c "import litellm.proxy; import os; print(os.path.join(os.path.dirname(litellm.proxy.__file__), 'schema.prisma'))" 2>/dev/null)"
+  if [ ! -x "$venv_litellm" ]; then
+    log "litellm not found, skipping. Run: uv pip install 'litellm[proxy]'"
     return
   fi
-  if ! python3 -c "import litellm.proxy.proxy_server" 2>/dev/null; then
-    log "litellm proxy dependencies missing. Run: pip install 'litellm[proxy]'"
+  if ! "$venv_python" -c "import litellm.proxy.proxy_server" 2>/dev/null; then
+    log "litellm proxy dependencies missing. Run: uv pip install 'litellm[proxy]'"
     return
+  fi
+  if [ -n "${lite_schema:-}" ] && [ -f "$lite_schema" ]; then
+    if ! "$venv_python" -c "from prisma import Prisma" 2>/dev/null; then
+      log "Generating Prisma client..."
+      "$venv_prisma" generate --schema="$lite_schema" 2>&1 | while IFS= read -r line; do log "prisma: $line"; done
+    fi
   fi
   if [ -z "${TOKENHUB_DATABASE_URL:-}" ] && [ -f "$ROOT_DIR/backend/.env" ]; then
     export TOKENHUB_DATABASE_URL="$(grep '^TOKENHUB_DATABASE_URL=' "$ROOT_DIR/backend/.env" | cut -d= -f2-)"
@@ -96,7 +107,7 @@ model_list:
       model: openai/*
       api_base: ${tokenhub_url}
 LITELLM_YAML
-  litellm --config "$config" --port "$port" &
+  "$venv_litellm" --config "$config" --port "$port" &
   LITELLM_PID=$!
   log "LiteLLM started PID=$LITELLM_PID on http://localhost:$port"
 }
