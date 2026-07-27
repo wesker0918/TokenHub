@@ -339,26 +339,14 @@ func (a AnthropicAdapter) Chat(ctx context.Context, provider Provider, providerM
 }
 
 func (a AnthropicAdapter) ChatStream(ctx context.Context, provider Provider, providerModel string, req ChatCompletionRequest, w io.Writer) (Usage, error) {
-	resp, usage, err := a.Chat(ctx, provider, providerModel, req)
+	payload := anthropicPayload(providerModel, req.Messages, req.MaxTokens)
+	payload["stream"] = true
+	resp, err := a.doStreamRaw(ctx, provider, "/v1/messages", payload)
 	if err != nil {
 		return Usage{}, err
 	}
-	text := ""
-	if asMap, ok := resp.(map[string]any); ok {
-		text = choiceText(asMap)
-	}
-	payload, _ := json.Marshal(map[string]any{
-		"id":      NewID("chatcmpl"),
-		"object":  "chat.completion.chunk",
-		"created": time.Now().Unix(),
-		"model":   req.Model,
-		"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": text}, "finish_reason": nil}},
-	})
-	if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
-		return Usage{}, err
-	}
-	_, err = io.WriteString(w, "data: [DONE]\n\n")
-	return usage, err
+	defer resp.Body.Close()
+	return streamAnthropicSSE(resp.Body, w, req.Model)
 }
 
 func (a AnthropicAdapter) Responses(ctx context.Context, provider Provider, providerModel string, req ResponsesRequest) (any, Usage, error) {
@@ -417,6 +405,155 @@ func (a AnthropicAdapter) doJSON(ctx context.Context, provider Provider, endpoin
 	return json.NewDecoder(resp.Body).Decode(target)
 }
 
+func (a AnthropicAdapter) doStreamRaw(ctx context.Context, provider Provider, endpoint string, payload any) (*http.Response, error) {
+	if provider.BaseURL == "" {
+		provider.BaseURL = "https://api.anthropic.com"
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, strings.TrimRight(provider.BaseURL, "/")+endpoint, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	version := provider.Options["anthropic_version"]
+	if version == "" {
+		version = "2023-06-01"
+	}
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set("x-api-key", provider.APIKey)
+	req.Header.Set("anthropic-version", version)
+	client := a.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 400 {
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, NewHTTPError(statusForProvider(resp.StatusCode), "provider_error", strings.TrimSpace(string(data)))
+	}
+	return resp, nil
+}
+
+func streamAnthropicSSE(src io.Reader, dst io.Writer, model string) (Usage, error) {
+	scanner := bufio.NewScanner(src)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	var usage Usage
+	var msgID string
+	var currentEvent string
+	sentRole := false
+
+	emit := func(chunk map[string]any) error {
+		b, _ := json.Marshal(chunk)
+		_, err := fmt.Fprintf(dst, "data: %s\n\n", b)
+		return err
+	}
+
+	for scanner.Scan() {
+		line := scanner.Text()
+
+		if strings.HasPrefix(line, "event: ") {
+			currentEvent = strings.TrimPrefix(line, "event: ")
+			continue
+		}
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		payload := strings.TrimPrefix(line, "data: ")
+
+		var event map[string]any
+		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+			continue
+		}
+
+		eventType, _ := event["type"].(string)
+		if eventType == "" {
+			eventType = currentEvent
+		}
+
+		switch eventType {
+		case "message_start":
+			if msg, ok := event["message"].(map[string]any); ok {
+				msgID, _ = msg["id"].(string)
+				if u, ok := msg["usage"].(map[string]any); ok {
+					usage.PromptTokens = int64FromAny(u["input_tokens"])
+				}
+			}
+			if err := emit(map[string]any{
+				"id":      firstNonEmpty(msgID, NewID("chatcmpl")),
+				"object":  "chat.completion.chunk",
+				"created": time.Now().Unix(),
+				"model":   model,
+				"choices": []map[string]any{{"index": 0, "delta": map[string]any{"role": "assistant"}, "finish_reason": nil}},
+			}); err != nil {
+				return usage, err
+			}
+			sentRole = true
+
+		case "content_block_delta":
+			delta, _ := event["delta"].(map[string]any)
+			deltaType, _ := delta["type"].(string)
+			if deltaType != "text_delta" {
+				continue
+			}
+			text, _ := delta["text"].(string)
+			if text == "" {
+				continue
+			}
+			if err := emit(map[string]any{
+				"id":      firstNonEmpty(msgID, NewID("chatcmpl")),
+				"object":  "chat.completion.chunk",
+				"created": time.Now().Unix(),
+				"model":   model,
+				"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": text}, "finish_reason": nil}},
+			}); err != nil {
+				return usage, err
+			}
+
+		case "message_delta":
+			if u, ok := event["usage"].(map[string]any); ok {
+				usage.CompletionTokens = int64FromAny(u["output_tokens"])
+				if usage.PromptTokens == 0 {
+					usage.PromptTokens = int64FromAny(u["input_tokens"])
+				}
+				usage.TotalTokens = usage.PromptTokens + usage.CompletionTokens
+			}
+			finishReason := "stop"
+			if d, ok := event["delta"].(map[string]any); ok {
+				if sr, _ := d["stop_reason"].(string); sr == "max_tokens" {
+					finishReason = "length"
+				}
+			}
+			if err := emit(map[string]any{
+				"id":      firstNonEmpty(msgID, NewID("chatcmpl")),
+				"object":  "chat.completion.chunk",
+				"created": time.Now().Unix(),
+				"model":   model,
+				"choices": []map[string]any{{"index": 0, "delta": map[string]any{}, "finish_reason": finishReason}},
+				"usage":   usage,
+			}); err != nil {
+				return usage, err
+			}
+
+		case "message_stop":
+			if _, err := io.WriteString(dst, "data: [DONE]\n\n"); err != nil {
+				return usage, err
+			}
+		}
+	}
+	if !sentRole {
+		if _, err := io.WriteString(dst, "data: [DONE]\n\n"); err != nil {
+			return usage, err
+		}
+	}
+	return usage, scanner.Err()
+}
+
 type GeminiAdapter struct {
 	Client *http.Client
 }
@@ -433,26 +570,13 @@ func (a GeminiAdapter) Chat(ctx context.Context, provider Provider, providerMode
 }
 
 func (a GeminiAdapter) ChatStream(ctx context.Context, provider Provider, providerModel string, req ChatCompletionRequest, w io.Writer) (Usage, error) {
-	resp, usage, err := a.Chat(ctx, provider, providerModel, req)
+	payload := geminiPayload(req.Messages, req.MaxTokens)
+	resp, err := a.doStreamRaw(ctx, provider, providerModel, ":streamGenerateContent?alt=sse", payload)
 	if err != nil {
 		return Usage{}, err
 	}
-	text := ""
-	if asMap, ok := resp.(map[string]any); ok {
-		text = choiceText(asMap)
-	}
-	payload, _ := json.Marshal(map[string]any{
-		"id":      NewID("chatcmpl"),
-		"object":  "chat.completion.chunk",
-		"created": time.Now().Unix(),
-		"model":   req.Model,
-		"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": text}, "finish_reason": nil}},
-	})
-	if _, err := fmt.Fprintf(w, "data: %s\n\n", payload); err != nil {
-		return Usage{}, err
-	}
-	_, err = io.WriteString(w, "data: [DONE]\n\n")
-	return usage, err
+	defer resp.Body.Close()
+	return streamGeminiSSE(resp.Body, w, req.Model)
 }
 
 func (a GeminiAdapter) Responses(ctx context.Context, provider Provider, providerModel string, req ResponsesRequest) (any, Usage, error) {
@@ -508,12 +632,13 @@ func (a GeminiAdapter) doJSON(ctx context.Context, provider Provider, model stri
 	if err != nil {
 		return err
 	}
-	u := fmt.Sprintf("%s/models/%s%s?key=%s", strings.TrimRight(provider.BaseURL, "/"), url.PathEscape(model), action, url.QueryEscape(provider.APIKey))
+	u := fmt.Sprintf("%s/models/%s%s", strings.TrimRight(provider.BaseURL, "/"), url.PathEscape(model), action)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
 	req.Header.Set("content-type", "application/json")
+	req.Header.Set("x-goog-api-key", provider.APIKey)
 	client := a.Client
 	if client == nil {
 		client = http.DefaultClient
@@ -528,6 +653,157 @@ func (a GeminiAdapter) doJSON(ctx context.Context, provider Provider, model stri
 		return NewHTTPError(statusForProvider(resp.StatusCode), "provider_error", strings.TrimSpace(string(data)))
 	}
 	return json.NewDecoder(resp.Body).Decode(target)
+}
+
+func (a GeminiAdapter) doStreamRaw(ctx context.Context, provider Provider, model string, action string, payload any) (*http.Response, error) {
+	if provider.BaseURL == "" {
+		provider.BaseURL = "https://generativelanguage.googleapis.com/v1beta"
+	}
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	u := fmt.Sprintf("%s/models/%s%s", strings.TrimRight(provider.BaseURL, "/"), url.PathEscape(model), action)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, u, bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("content-type", "application/json")
+	req.Header.Set("x-goog-api-key", provider.APIKey)
+	client := a.Client
+	if client == nil {
+		client = http.DefaultClient
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode >= 400 {
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		return nil, NewHTTPError(statusForProvider(resp.StatusCode), "provider_error", strings.TrimSpace(string(data)))
+	}
+	return resp, nil
+}
+
+func streamGeminiSSE(src io.Reader, dst io.Writer, model string) (Usage, error) {
+	scanner := bufio.NewScanner(src)
+	scanner.Buffer(make([]byte, 0, 64*1024), 1<<20)
+	var usage Usage
+	msgID := NewID("chatcmpl")
+	sentRole := false
+
+	emit := func(chunk map[string]any) error {
+		b, _ := json.Marshal(chunk)
+		_, err := fmt.Fprintf(dst, "data: %s\n\n", b)
+		return err
+	}
+
+	for scanner.Scan() {
+		line := scanner.Text()
+		if !strings.HasPrefix(line, "data: ") {
+			continue
+		}
+		payload := strings.TrimPrefix(line, "data: ")
+
+		var event map[string]any
+		if err := json.Unmarshal([]byte(payload), &event); err != nil {
+			continue
+		}
+
+		candidates, _ := event["candidates"].([]any)
+		if len(candidates) == 0 {
+			// usage-only response at stream end
+			if um, ok := event["usageMetadata"].(map[string]any); ok {
+				usage.PromptTokens = int64FromAny(um["promptTokenCount"])
+				usage.CompletionTokens = int64FromAny(um["candidatesTokenCount"])
+				usage.TotalTokens = int64FromAny(um["totalTokenCount"])
+			}
+			continue
+		}
+		candidate, _ := candidates[0].(map[string]any)
+		content, _ := candidate["content"].(map[string]any)
+		parts, _ := content["parts"].([]any)
+
+		// Extract usage if present on this chunk
+		if um, ok := event["usageMetadata"].(map[string]any); ok {
+			usage.PromptTokens = int64FromAny(um["promptTokenCount"])
+			usage.CompletionTokens = int64FromAny(um["candidatesTokenCount"])
+			usage.TotalTokens = int64FromAny(um["totalTokenCount"])
+		}
+
+		// Extract text delta
+		var textBuf strings.Builder
+		for _, p := range parts {
+			part, _ := p.(map[string]any)
+			if t, _ := part["text"].(string); t != "" {
+				textBuf.WriteString(t)
+			}
+		}
+		text := textBuf.String()
+
+		// Finish reason
+		finishReason := ""
+		if fr, _ := candidate["finishReason"].(string); fr != "" && fr != "STOP_REASON_UNSPECIFIED" {
+			switch fr {
+			case "STOP":
+				finishReason = "stop"
+			case "MAX_TOKENS":
+				finishReason = "length"
+			case "SAFETY", "RECITATION":
+				finishReason = "content_filter"
+			default:
+				finishReason = strings.ToLower(fr)
+			}
+		}
+
+		if !sentRole {
+			if err := emit(map[string]any{
+				"id":      msgID,
+				"object":  "chat.completion.chunk",
+				"created": time.Now().Unix(),
+				"model":   model,
+				"choices": []map[string]any{{"index": 0, "delta": map[string]any{"role": "assistant"}, "finish_reason": nil}},
+			}); err != nil {
+				return usage, err
+			}
+			sentRole = true
+		}
+
+		if text != "" {
+			chunk := map[string]any{
+				"id":      msgID,
+				"object":  "chat.completion.chunk",
+				"created": time.Now().Unix(),
+				"model":   model,
+				"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": text}, "finish_reason": nil}},
+			}
+			if finishReason != "" {
+				chunk["choices"].([]map[string]any)[0]["finish_reason"] = finishReason
+			}
+			if usage.TotalTokens > 0 {
+				chunk["usage"] = usage
+			}
+			if err := emit(chunk); err != nil {
+				return usage, err
+			}
+		} else if finishReason != "" {
+			if err := emit(map[string]any{
+				"id":      msgID,
+				"object":  "chat.completion.chunk",
+				"created": time.Now().Unix(),
+				"model":   model,
+				"choices": []map[string]any{{"index": 0, "delta": map[string]any{}, "finish_reason": finishReason}},
+				"usage":   usage,
+			}); err != nil {
+				return usage, err
+			}
+		}
+	}
+	if _, err := io.WriteString(dst, "data: [DONE]\n\n"); err != nil {
+		return usage, err
+	}
+	return usage, scanner.Err()
 }
 
 func anthropicPayload(model string, messages []ChatMessage, maxTokens int) map[string]any {

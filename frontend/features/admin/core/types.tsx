@@ -140,8 +140,6 @@ export type Model = {
   metadata?: Record<string, string>;
 };
 
-export type ModelCatalog = Model;
-
 export type ModelRoute = {
   id: string;
   model_name: string;
@@ -422,7 +420,6 @@ export type ViewKey =
   | "gateway"
   | "providers"
   | "models"
-  | "model-catalog"
   | "routes"
   | "projects"
   | "project-members"
@@ -459,7 +456,6 @@ export const viewRoutes: Record<ViewKey, string> = {
   gateway: "/gateway",
   providers: "/providers",
   models: "/models",
-  "model-catalog": "/model-catalog",
   routes: "/routes",
   projects: "/projects",
   "project-members": "/project-members",
@@ -596,7 +592,6 @@ export type AppData = {
   providers: Provider[];
   providerResources: ProviderResource[];
   models: Model[];
-  modelCatalogs: ModelCatalog[];
   routes: ModelRoute[];
   logs: RequestLog[];
   auditEvents: AuditEvent[];

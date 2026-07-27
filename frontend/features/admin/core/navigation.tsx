@@ -34,35 +34,44 @@ export const userNavGroups: NavGroup[] = [
 ];
 
 export const teamLeaderNavGroups: NavGroup[] = [
-  {
-    title: "团队工作台",
-    items: [
-      { view: "overview", label: "团队总览", icon: LayoutDashboard },
-      { view: "usage", label: "团队报表", icon: BarChart3 },
-      { view: "billing", label: "成本归因", icon: WalletCards },
-    ],
-  },
-  {
-    title: "项目治理",
-    items: [
-      { view: "projects", label: "项目空间", icon: LayoutDashboard },
-      { view: "api-keys", label: "Key 管理", icon: KeyRound },
-      { view: "models", label: "可用模型", icon: Boxes },
-      { view: "approvals", label: "审批记录", icon: ShieldCheck },
-    ],
-  },
-  {
-    title: "团队管理",
-    items: [
-      { view: "users", label: "团队成员", icon: Users },
-      { view: "teams", label: "团队信息", icon: Users },
-      { view: "audit", label: "请求日志", icon: FileText },
-      { view: "gateway", label: "接口文档", icon: Sparkles },
-    ],
-  },
+	{
+		title: "团队工作台",
+		items: [
+			{ view: "overview", label: "团队总览", icon: LayoutDashboard },
+			{ view: "usage", label: "团队报表", icon: BarChart3 },
+			{ view: "billing", label: "成本归因", icon: WalletCards },
+		],
+	},
+	{
+		title: "项目治理",
+		items: [
+			{ view: "projects", label: "项目空间", icon: LayoutDashboard },
+			{ view: "api-keys", label: "Key 管理", icon: KeyRound },
+			{ view: "models", label: "可用模型", icon: Boxes },
+			{ view: "approvals", label: "审批记录", icon: ShieldCheck },
+		],
+	},
+	{
+		title: "团队管理",
+		items: [
+			{ view: "users", label: "团队成员", icon: Users },
+			{ view: "teams", label: "团队信息", icon: Users },
+			{ view: "audit", label: "请求日志", icon: FileText },
+			{ view: "gateway", label: "接口文档", icon: Sparkles },
+		],
+	},
+	{
+		title: "告警通知",
+		items: [
+			{ view: "alert-events", label: "告警事件", icon: AlertCircle },
+			{ view: "notification-channels", label: "通知渠道", icon: Bell },
+			{ view: "alert-deliveries", label: "通知记录", icon: Bell },
+		],
+	},
 ];
 
 export const adminNavGroups: NavGroup[] = [
+
   {
     title: "平台工作台",
     items: [
@@ -76,7 +85,6 @@ export const adminNavGroups: NavGroup[] = [
     items: [
       { view: "providers", label: "Provider 渠道", icon: Server },
       { view: "models", label: "模型目录", icon: Boxes },
-      { view: "model-catalog", label: "系统模型目录", icon: Database },
       { view: "routes", label: "路由策略", icon: Gauge },
     ],
   },
@@ -205,7 +213,7 @@ export const roleViewAccess: Record<AppRole, ViewKey[]> = {
     (view) => view !== "project-members" && view !== "quota-policies" && view !== "approval-flows" && view !== "budgets" && view !== "chargebacks" && view !== "invoices",
   ),
   security: ["overview", "gateway", "usage", "audit", "alerts", "alert-events", "notification-channels", "alert-deliveries", "security-policies", "approvals"],
-  team_leader: ["overview", "gateway", "playground", "models", "projects", "api-keys", "teams", "users", "usage", "billing", "audit", "approvals"],
+  team_leader: ["overview", "gateway", "playground", "models", "projects", "api-keys", "teams", "users", "usage", "billing", "audit", "approvals", "alert-events", "notification-channels", "alert-deliveries"],
   user: ["overview", "gateway", "playground", "models", "api-keys", "usage", "audit"],
 };
 
@@ -254,7 +262,7 @@ export function defaultViewForRole(user: AdminUser): ViewKey {
 }
 
 export const topSearchPreferredViews: Record<AppRole, ViewKey[]> = {
-  admin: ["overview", "providers", "routes", "models", "model-catalog", "projects", "api-keys", "usage", "settings"],
+  admin: ["overview", "providers", "routes", "models", "projects", "api-keys", "usage", "settings"],
   security: ["overview", "audit", "alert-events", "security-policies", "usage", "gateway"],
   team_leader: ["overview", "projects", "api-keys", "usage", "billing", "gateway"],
   user: ["overview", "gateway", "playground", "models", "api-keys", "usage"],

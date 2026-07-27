@@ -197,7 +197,6 @@ export function mergeLoadedData(current: AppData, loaded: LoadedData): AppData {
     providers: loaded.providers ?? current.providers,
     providerResources: loaded.providerResources ?? current.providerResources,
     models: loaded.models ?? current.models,
-    modelCatalogs: loaded.modelCatalogs ?? current.modelCatalogs,
     routes: loaded.routes ?? current.routes,
     logs: loaded.logs ?? current.logs,
     auditEvents: loaded.auditEvents ?? current.auditEvents,

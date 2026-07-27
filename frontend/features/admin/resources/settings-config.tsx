@@ -8,7 +8,7 @@ import { genericResourceConfig } from "./generic-config";
 import { adminUserConfig, alertDeliveryConfig, alertEventConfig, alertRuleConfig, approvalConfig, approvalFlowConfig, costCenterConfig, downloadSQLiteBackup, reportConfig, restoreSQLiteBackup } from "./governance-config";
 import { adminDelete, adminFetch, adminMutate, identityProviderPayload, notificationChannelPayload } from "./payloads";
 import { apiKeyConfig, projectConfig, projectMemberConfig } from "./project-key-config";
-import { modelCatalogConfig, modelConfig, providerConfig, routeConfig } from "./provider-model-config";
+import { modelConfig, providerConfig, routeConfig } from "./provider-model-config";
 import { StatusPill } from "../shared/ui";
 import { identityProviderIconOptions, identityProviderInitialFormValues, identityProviderTemplateOptions } from "../shell/auth";
 
@@ -23,7 +23,6 @@ function createResourceConfigs(): Partial<Record<ViewKey, ResourceConfig<any>>> 
   return {
   providers: providerConfig(),
   models: modelConfig(),
-  "model-catalog": modelCatalogConfig(),
   routes: routeConfig(),
   projects: projectConfig(),
   "project-members": projectMemberConfig(),

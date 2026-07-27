@@ -14,7 +14,6 @@ export function emptyData(): AppData {
     providers: [],
     providerResources: [],
     models: [],
-    modelCatalogs: [],
     routes: [],
     logs: [],
     auditEvents: [],

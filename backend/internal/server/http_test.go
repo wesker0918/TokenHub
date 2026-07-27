@@ -4270,6 +4270,260 @@ func testJWT(claims map[string]any) string {
 	return base64.RawURLEncoding.EncodeToString(header) + "." + base64.RawURLEncoding.EncodeToString(body) + ".sig"
 }
 
+func TestCostCenterBudgetFallbackBlocksRuntimeCalls(t *testing.T) {
+	store := NewMemoryStore()
+	// Simulate the exact bedi setup: cost center → team → project chain
+	store.CreateResource("cost-centers", AdminResource{
+		ID:     "cc_bedi",
+		Name:   "bedi",
+		Status: StatusActive,
+		Fields: map[string]any{
+			"code":                "bedi",
+			"monthly_budget_usd":  0.2,
+			"owner":               "usr_admin",
+		},
+	})
+	store.CreateResource("teams", AdminResource{
+		ID:     "team_bedi",
+		Name:   "bedi",
+		Status: StatusActive,
+		Fields: map[string]any{
+			"cost_center": "bedi",
+		},
+	})
+	project := store.CreateProject(Project{Name: "project-bedi", TeamID: "team_bedi"})
+	_, secret, err := store.CreateAPIKey(project.ID, APIKey{
+		Name:    "bedi-key",
+		Allowed: []string{"gpt-4.1-mini"},
+		Limits:  QuotaLimits{DailyRequests: 100},
+		Status:  StatusActive,
+	}, "thk_bedi_test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	// Usage at the budget limit — should be blocked
+	if err := store.db.Create(&UsageRecord{
+		ID:          NewID("usage"),
+		RequestID:   NewID("req"),
+		ProjectID:   project.ID,
+		APIKeyID:    "",
+		ModelName:   "gpt-4.1-mini",
+		InputTokens: 100,
+		TotalTokens: 100,
+		CostUSD:     0.2,
+		CreatedAt:   now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	mock := store.AddProvider(Provider{Name: "Mock", Type: ProviderMock, Status: StatusActive, Healthy: true})
+	store.AddModel(Model{Name: "gpt-4.1-mini", Modality: "chat", Status: StatusActive})
+	store.AddRoute(ModelRoute{ModelName: "gpt-4.1-mini", ProviderID: mock.ID, ProviderModel: "mock-chat", Status: StatusActive})
+	app := New(store).Handler()
+
+	blocked := doJSON(t, app, http.MethodPost, "/v1/chat/completions", map[string]any{
+		"model": "gpt-4.1-mini",
+		"messages": []map[string]any{
+			{"role": "user", "content": "budget fallback should block"},
+		},
+	}, secret)
+	if blocked.Code != http.StatusTooManyRequests || !strings.Contains(blocked.Body, "budget_exceeded") {
+		t.Fatalf("expected budget_exceeded from cost center fallback, got %d: %s", blocked.Code, blocked.Body)
+	}
+}
+
+func TestCostCenterBudgetFallbackHonorsAmount(t *testing.T) {
+	store := NewMemoryStore()
+	store.CreateResource("cost-centers", AdminResource{
+		ID:     "cc_bedi2",
+		Name:   "bedi",
+		Status: StatusActive,
+		Fields: map[string]any{
+			"code":                "bedi",
+			"monthly_budget_usd":  1.0,
+		},
+	})
+	store.CreateResource("teams", AdminResource{
+		ID:     "team_bedi2",
+		Name:   "bedi",
+		Status: StatusActive,
+		Fields: map[string]any{
+			"cost_center": "bedi",
+		},
+	})
+	project := store.CreateProject(Project{Name: "project-bedi2", TeamID: "team_bedi2"})
+	_, secret, err := store.CreateAPIKey(project.ID, APIKey{
+		Name:    "bedi-key2",
+		Allowed: []string{"gpt-4.1-mini"},
+		Limits:  QuotaLimits{DailyRequests: 100},
+		Status:  StatusActive,
+	}, "thk_bedi_test2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	// Usage under the budget — should NOT be blocked
+	if err := store.db.Create(&UsageRecord{
+		ID:          NewID("usage"),
+		RequestID:   NewID("req"),
+		ProjectID:   project.ID,
+		ModelName:   "gpt-4.1-mini",
+		InputTokens: 100,
+		TotalTokens: 100,
+		CostUSD:     0.99,
+		CreatedAt:   now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	mock := store.AddProvider(Provider{Name: "Mock", Type: ProviderMock, Status: StatusActive, Healthy: true})
+	store.AddModel(Model{Name: "gpt-4.1-mini", Modality: "chat", Status: StatusActive})
+	store.AddRoute(ModelRoute{ModelName: "gpt-4.1-mini", ProviderID: mock.ID, ProviderModel: "mock-chat", Status: StatusActive})
+	app := New(store).Handler()
+
+	allowed := doJSON(t, app, http.MethodPost, "/v1/chat/completions", map[string]any{
+		"model": "gpt-4.1-mini",
+		"messages": []map[string]any{
+			{"role": "user", "content": "should be allowed"},
+		},
+	}, secret)
+	if allowed.Code != http.StatusOK {
+		t.Fatalf("expected 200 when under budget, got %d: %s", allowed.Code, allowed.Body)
+	}
+}
+
+func TestCostCenterBudgetNoFallbackWhenBudgetExists(t *testing.T) {
+	// When a matching kind="budgets" record exists, use it instead of cost center fallback
+	store := NewMemoryStore()
+	period := time.Now().UTC().Format("2006-01")
+	store.CreateResource("cost-centers", AdminResource{
+		ID:     "cc_bedi3",
+		Name:   "bedi",
+		Status: StatusActive,
+		Fields: map[string]any{
+			"code":                "bedi",
+			"monthly_budget_usd":  0.1, // low fallback, overridden
+		},
+	})
+	store.CreateResource("teams", AdminResource{
+		ID:     "team_bedi3",
+		Name:   "bedi",
+		Status: StatusActive,
+		Fields: map[string]any{"cost_center": "bedi"},
+	})
+	project := store.CreateProject(Project{Name: "project-bedi3", TeamID: "team_bedi3"})
+	_, secret, err := store.CreateAPIKey(project.ID, APIKey{
+		Name:    "bedi-key3",
+		Allowed: []string{"gpt-4.1-mini"},
+		Limits:  QuotaLimits{DailyRequests: 100},
+		Status:  StatusActive,
+	}, "thk_bedi_test3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Explicit budget overrides cost center fallback
+	store.CreateResource("budgets", AdminResource{
+		Name:   "Explicit bedi budget",
+		Status: StatusActive,
+		Fields: map[string]any{
+			"scope":       "cost_center",
+			"cost_center": "bedi",
+			"period_ref":  period,
+			"amount_usd":  5,
+			"enforcement": "block",
+		},
+	})
+	now := time.Now().UTC()
+	// Usage at 0.2 exceeds cost center fallback (0.1) but NOT explicit budget (5)
+	if err := store.db.Create(&UsageRecord{
+		ID:          NewID("usage"),
+		RequestID:   NewID("req"),
+		ProjectID:   project.ID,
+		ModelName:   "gpt-4.1-mini",
+		InputTokens: 100,
+		TotalTokens: 100,
+		CostUSD:     0.2,
+		CreatedAt:   now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	mock := store.AddProvider(Provider{Name: "Mock", Type: ProviderMock, Status: StatusActive, Healthy: true})
+	store.AddModel(Model{Name: "gpt-4.1-mini", Modality: "chat", Status: StatusActive})
+	store.AddRoute(ModelRoute{ModelName: "gpt-4.1-mini", ProviderID: mock.ID, ProviderModel: "mock-chat", Status: StatusActive})
+	app := New(store).Handler()
+
+	allowed := doJSON(t, app, http.MethodPost, "/v1/chat/completions", map[string]any{
+		"model": "gpt-4.1-mini",
+		"messages": []map[string]any{
+			{"role": "user", "content": "explicit budget should take priority"},
+		},
+	}, secret)
+	if allowed.Code != http.StatusOK {
+		t.Fatalf("explicit budget should take priority over cost center fallback, got %d: %s", allowed.Code, allowed.Body)
+	}
+}
+
+func TestCostCenterBudgetFallbackBillingAlert(t *testing.T) {
+	// Verify updateBudgetsFromUsage creates alert for cost center fallback
+	store := NewMemoryStore()
+	period := time.Now().UTC().Format("2006-01")
+	store.CreateResource("cost-centers", AdminResource{
+		ID:     "cc_bedi4",
+		Name:   "bedi",
+		Status: StatusActive,
+		Fields: map[string]any{
+			"code":                "bedi",
+			"monthly_budget_usd":  1.0,
+			"warn_percent":        50,
+		},
+	})
+	store.CreateResource("teams", AdminResource{
+		ID:     "team_bedi4",
+		Name:   "bedi",
+		Status: StatusActive,
+		Fields: map[string]any{"cost_center": "bedi"},
+	})
+	project := store.CreateProject(Project{Name: "project-bedi4", TeamID: "team_bedi4"})
+	// Create usage at 0.75, which is 75% of 1.0 budget, exceeding 50% warn threshold
+	now := time.Now().UTC()
+	if err := store.db.Create(&UsageRecord{
+		ID:          NewID("usage"),
+		RequestID:   NewID("req"),
+		ProjectID:   project.ID,
+		APIKeyID:    "",
+		ModelName:   "gpt-4.1-mini",
+		InputTokens: 100,
+		TotalTokens: 100,
+		CostUSD:     0.75,
+		CreatedAt:   now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.GenerateBillingPeriod(period); err != nil {
+		t.Fatal(err)
+	}
+	// Verify billing updated cost center fields
+	ccs := store.ListResources("cost-centers")
+	if len(ccs) != 1 {
+		t.Fatalf("expected 1 cost center, got %d", len(ccs))
+	}
+	cc := ccs[0]
+	if float64Field(cc.Fields, "used_usd") != 0.75 {
+		t.Fatalf("expected used_usd 0.75, got %v", cc.Fields["used_usd"])
+	}
+	// Verify AlertEvent was created
+	alerts := store.ListAlerts()
+	found := false
+	for _, a := range alerts {
+		if a.Code == "budget_warn_threshold" && a.ScopeType == "cost_center" && a.ScopeID == "cc_bedi4" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("expected budget_warn_threshold AlertEvent for cost center fallback, got %d alerts", len(alerts))
+	}
+}
+
 type failingAdapter struct{}
 
 func (a failingAdapter) Chat(ctx context.Context, provider Provider, providerModel string, req ChatCompletionRequest) (any, Usage, error) {

@@ -4275,14 +4275,15 @@ func (s *Server) handleAdminExport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminAlerts(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r, "alert", r.Method); !ok {
+	user, ok := s.requireAdmin(w, r, "alert", r.Method)
+	if !ok {
 		return
 	}
 	if r.Method != http.MethodGet {
 		writeError(w, r, NewHTTPError(405, "method_not_allowed", "Method not allowed"))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": s.store.ListAlerts()})
+	writeJSON(w, http.StatusOK, map[string]any{"data": s.filterAlertsForUser(user, s.store.ListAlerts())})
 }
 
 func (s *Server) handleAdminAlertItem(w http.ResponseWriter, r *http.Request) {
@@ -4318,14 +4319,15 @@ func (s *Server) handleAdminAlertItem(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleAdminAlertDeliveries(w http.ResponseWriter, r *http.Request) {
-	if _, ok := s.requireAdmin(w, r, "alert", r.Method); !ok {
+	user, ok := s.requireAdmin(w, r, "alert", r.Method)
+	if !ok {
 		return
 	}
 	if r.Method != http.MethodGet {
 		writeError(w, r, NewHTTPError(405, "method_not_allowed", "Method not allowed"))
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"data": s.store.ListAlertDeliveries()})
+	writeJSON(w, http.StatusOK, map[string]any{"data": s.filterAlertDeliveriesForUser(user, s.store.ListAlertDeliveries())})
 }
 
 func (s *Server) handleAdminApprovals(w http.ResponseWriter, r *http.Request) {
@@ -5371,7 +5373,7 @@ func canAdmin(role string, resource string, method string) bool {
 		if write {
 			return resource == "identity" || resource == "project" || resource == "api_key" || resource == "approval" || resource == "playground" || resource == "quota"
 		}
-		return resource == "overview" || resource == "project" || resource == "api_key" || resource == "usage" || resource == "audit" || resource == "identity" || resource == "approval" || resource == "quota"
+		return resource == "overview" || resource == "project" || resource == "api_key" || resource == "usage" || resource == "audit" || resource == "identity" || resource == "approval" || resource == "quota" || resource == "alert"
 	case "user":
 		if write {
 			return resource == "api_key" || resource == "playground"
@@ -6003,6 +6005,50 @@ func (s *Server) filterResourcesForUser(user AdminUser, kind string, resources [
 	for _, item := range resources {
 		if s.canAccessScopedResource(user, kind, item) {
 			out = append(out, item)
+		}
+	}
+	return out
+}
+
+func (s *Server) filterAlertsForUser(user AdminUser, alerts []AlertEvent) []AlertEvent {
+	if s.canViewGlobalOperations(user) {
+		return alerts
+	}
+	if normalizeAdminRole(user.Role) != "team_leader" {
+		return nil
+	}
+	ccSet := s.teamCostCenterSet(user.TeamID)
+	out := make([]AlertEvent, 0, len(alerts))
+	for _, a := range alerts {
+		if ccSet[a.ResourceID] {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+func (s *Server) filterAlertDeliveriesForUser(user AdminUser, deliveries []AlertDelivery) []AlertDelivery {
+	if s.canViewGlobalOperations(user) {
+		return deliveries
+	}
+	if normalizeAdminRole(user.Role) != "team_leader" {
+		return nil
+	}
+	ccSet := s.teamCostCenterSet(user.TeamID)
+	alertCache := map[string]*AlertEvent{}
+	out := make([]AlertDelivery, 0, len(deliveries))
+	for _, d := range deliveries {
+		alert, ok := alertCache[d.AlertID]
+		if !ok {
+			a, err := s.store.GetAlert(d.AlertID)
+			if err != nil {
+				continue
+			}
+			alert = &a
+			alertCache[d.AlertID] = alert
+		}
+		if ccSet[alert.ResourceID] {
+			out = append(out, d)
 		}
 	}
 	return out

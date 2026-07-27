@@ -186,6 +186,21 @@ type GormStore struct {
 	clusterLockTTL   time.Duration
 }
 
+// lock acquires the global write mutex for SQLite (single-writer constraint).
+// PostgreSQL uses row-level locks and advisory locks instead; the global mutex
+// is skipped in PG mode to avoid serializing all operations.
+func (s *GormStore) lock() {
+	if s.dbDriver == "sqlite" {
+		s.mu.Lock()
+	}
+}
+
+func (s *GormStore) unlock() {
+	if s.dbDriver == "sqlite" {
+		s.mu.Unlock()
+	}
+}
+
 type leaseHeartbeat struct {
 	ctx    context.Context
 	cancel context.CancelCauseFunc
@@ -806,8 +821,8 @@ func prepareSQLitePath(dsn string) (string, error) {
 }
 
 func (s *GormStore) CreateProject(project Project) Project {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	now := time.Now().UTC()
 	if project.ID == "" {
@@ -831,8 +846,8 @@ func (s *GormStore) ListProjects() []Project {
 }
 
 func (s *GormStore) UpdateProject(id string, patch Project) (Project, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var project Project
 	if err := s.db.First(&project, "id = ?", id).Error; err != nil {
@@ -853,8 +868,8 @@ func (s *GormStore) UpdateProject(id string, patch Project) (Project, error) {
 }
 
 func (s *GormStore) DeleteProject(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		var project Project
@@ -893,8 +908,8 @@ func (s *GormStore) GetProject(id string) (Project, bool) {
 }
 
 func (s *GormStore) CreateAPIKey(projectID string, key APIKey, rawSecret string) (APIKey, string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	if err := s.db.First(&Project{}, "id = ?", projectID).Error; err != nil {
 		return APIKey{}, "", notFound(err, "project_not_found", "Project not found")
@@ -971,8 +986,8 @@ func (s *GormStore) ListAPIKeys() []APIKey {
 }
 
 func (s *GormStore) UpdateAPIKey(id string, patch APIKey) (APIKey, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var key APIKey
 	if err := s.db.First(&key, "id = ?", id).Error; err != nil {
@@ -1008,8 +1023,8 @@ func (s *GormStore) UpdateAPIKey(id string, patch APIKey) (APIKey, error) {
 }
 
 func (s *GormStore) RotateAPIKey(id string, graceUntil *time.Time) (APIKey, string, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var oldKey APIKey
 	if err := s.db.First(&oldKey, "id = ?", id).Error; err != nil {
@@ -1054,8 +1069,8 @@ func (s *GormStore) RotateAPIKey(id string, graceUntil *time.Time) (APIKey, stri
 }
 
 func (s *GormStore) DeleteAPIKey(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		var key APIKey
@@ -1073,8 +1088,8 @@ func (s *GormStore) DeleteAPIKey(id string) error {
 }
 
 func (s *GormStore) ValidateAPIKey(rawSecret string, clientIP string) (Project, APIKey, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var key APIKey
 	if err := s.db.First(&key, "key_hash = ?", HashSecret(rawSecret)).Error; err != nil {
@@ -1105,8 +1120,8 @@ func (s *GormStore) ValidateAPIKey(rawSecret string, clientIP string) (Project, 
 }
 
 func (s *GormStore) AddProvider(provider Provider) Provider {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	if provider.ID == "" {
 		provider.ID = NewID("prv")
@@ -1135,8 +1150,8 @@ func (s *GormStore) ListProviders() []Provider {
 }
 
 func (s *GormStore) UpdateProvider(id string, patch Provider) (Provider, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var provider Provider
 	if err := s.db.First(&provider, "id = ?", id).Error; err != nil {
@@ -1173,8 +1188,8 @@ func (s *GormStore) UpdateProvider(id string, patch Provider) (Provider, error) 
 }
 
 func (s *GormStore) DeleteProvider(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		var provider Provider
@@ -1204,8 +1219,8 @@ func (s *GormStore) DeleteProvider(id string) error {
 }
 
 func (s *GormStore) SetProviderHealth(providerID string, healthy bool) (Provider, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var provider Provider
 	if err := s.db.First(&provider, "id = ?", providerID).Error; err != nil {
@@ -1220,8 +1235,8 @@ func (s *GormStore) SetProviderHealth(providerID string, healthy bool) (Provider
 }
 
 func (s *GormStore) AddProviderResource(resource ProviderResource) (ProviderResource, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	if err := s.db.First(&Provider{}, "id = ?", resource.ProviderID).Error; err != nil {
 		return ProviderResource{}, notFound(err, "provider_not_found", "Provider not found")
@@ -1265,8 +1280,8 @@ func (s *GormStore) ListProviderResources() []ProviderResource {
 }
 
 func (s *GormStore) UpdateProviderResource(id string, patch ProviderResource) (ProviderResource, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var resource ProviderResource
 	if err := s.db.First(&resource, "id = ?", id).Error; err != nil {
@@ -1330,8 +1345,8 @@ func (s *GormStore) UpdateProviderResource(id string, patch ProviderResource) (P
 }
 
 func (s *GormStore) DeleteProviderResource(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		var resource ProviderResource
@@ -1354,8 +1369,8 @@ func (s *GormStore) DeleteProviderResource(id string) error {
 }
 
 func (s *GormStore) SetProviderResourceHealth(resourceID string, healthy bool) (ProviderResource, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var resource ProviderResource
 	if err := s.db.First(&resource, "id = ?", resourceID).Error; err != nil {
@@ -1375,8 +1390,8 @@ func (s *GormStore) SetProviderResourceHealth(resourceID string, healthy bool) (
 }
 
 func (s *GormStore) BulkOperateProviderResources(action string, ids []string) (ProviderResourceBulkResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	action = strings.TrimSpace(action)
 	if !validProviderResourceBulkAction(action) {
@@ -1459,8 +1474,8 @@ func (s *GormStore) BulkOperateProviderResources(action string, ids []string) (P
 }
 
 func (s *GormStore) ImportProviderResources(resources []ProviderResource) (ProviderResourceImportResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	if len(resources) == 0 {
 		return ProviderResourceImportResult{}, NewHTTPError(400, "missing_provider_resources", "Provider resources are required")
@@ -1657,8 +1672,8 @@ func (s *GormStore) CheckProviderResourceCapacity(ctx context.Context, resourceI
 	if resourceID == "" {
 		return "", ctx, nil
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	leaseID := NewID("lease")
 	acquiredLease := false
@@ -1727,8 +1742,8 @@ func (s *GormStore) FinishProviderResourceAttempt(resourceID string, leaseID str
 		return
 	}
 	_ = s.stopInFlightLeaseHeartbeat(leaseID)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	err := s.db.Transaction(func(tx *gorm.DB) error {
 		if err := s.lockScopeForUpdate(tx, "provider_resource", resourceID); err != nil {
@@ -1803,8 +1818,8 @@ func (s *GormStore) FinishProviderResourceAttempt(resourceID string, leaseID str
 }
 
 func (s *GormStore) TestProvider(id string) (Provider, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var provider Provider
 	if err := s.db.First(&provider, "id = ?", id).Error; err != nil {
@@ -1820,8 +1835,8 @@ func (s *GormStore) TestProvider(id string) (Provider, error) {
 }
 
 func (s *GormStore) TestProviderResource(id string) (ProviderResource, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var resource ProviderResource
 	if err := s.db.First(&resource, "id = ?", id).Error; err != nil {
@@ -1851,8 +1866,8 @@ func (s *GormStore) TestProviderResource(id string) (ProviderResource, error) {
 }
 
 func (s *GormStore) AddModel(model Model) Model {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	if model.ID == "" {
 		model.ID = model.Name
@@ -1870,7 +1885,6 @@ func (s *GormStore) AddModel(model Model) Model {
 	}
 	_ = s.db.Clauses(clause.OnConflict{UpdateAll: true}).Create(&model).Error
 	return model
-	return model
 }
 
 func (s *GormStore) ListModels() []Model {
@@ -1880,8 +1894,8 @@ func (s *GormStore) ListModels() []Model {
 }
 
 func (s *GormStore) UpdateModel(name string, patch Model) (Model, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var updated Model
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -1949,8 +1963,8 @@ func (s *GormStore) UpdateModel(name string, patch Model) (Model, error) {
 }
 
 func (s *GormStore) DeleteModel(name string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		var model Model
@@ -1971,8 +1985,8 @@ func (s *GormStore) ListModelCatalogs() []ModelCatalog {
 }
 
 func (s *GormStore) AddModelCatalog(item ModelCatalog) ModelCatalog {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 	if item.CreatedAt.IsZero() {
 		item.CreatedAt = time.Now().UTC()
 	}
@@ -1981,8 +1995,8 @@ func (s *GormStore) AddModelCatalog(item ModelCatalog) ModelCatalog {
 }
 
 func (s *GormStore) UpdateModelCatalog(name string, patch ModelCatalog) (ModelCatalog, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 	var item ModelCatalog
 	if err := s.db.First(&item, "name = ?", name).Error; err != nil {
 		return item, notFound(err, "model_catalog_not_found", "Model catalog entry not found")
@@ -1993,8 +2007,8 @@ func (s *GormStore) UpdateModelCatalog(name string, patch ModelCatalog) (ModelCa
 }
 
 func (s *GormStore) DeleteModelCatalog(name string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 	if err := s.db.First(&ModelCatalog{}, "name = ?", name).Error; err != nil {
 		return notFound(err, "model_catalog_not_found", "Model catalog entry not found")
 	}
@@ -2002,8 +2016,8 @@ func (s *GormStore) DeleteModelCatalog(name string) error {
 }
 
 func (s *GormStore) AddRoute(route ModelRoute) ModelRoute {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	if route.ID == "" {
 		route.ID = NewID("route")
@@ -2031,8 +2045,8 @@ func (s *GormStore) ListRoutes() []ModelRoute {
 }
 
 func (s *GormStore) UpdateRoute(id string, patch ModelRoute) (ModelRoute, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var route ModelRoute
 	if err := s.db.First(&route, "id = ?", id).Error; err != nil {
@@ -2072,8 +2086,8 @@ func (s *GormStore) UpdateRoute(id string, patch ModelRoute) (ModelRoute, error)
 }
 
 func (s *GormStore) DeleteRoute(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var route ModelRoute
 	if err := s.db.First(&route, "id = ?", id).Error; err != nil {
@@ -2094,8 +2108,8 @@ func (s *GormStore) SelectRoute(modelName string) (RouteSelection, error) {
 }
 
 func (s *GormStore) SelectRouteCandidates(modelName string) ([]RouteSelection, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var routes []ModelRoute
 	if err := s.db.Where("model_name = ? AND status = ?", modelName, StatusActive).
@@ -2202,8 +2216,8 @@ func (s *GormStore) MarkRouteUsed(routeID string) {
 	if routeID == "" {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	now := time.Now().UTC()
 	_ = s.db.Model(&ModelRoute{}).Where("id = ?", routeID).Update("last_used_at", now).Error
@@ -2213,8 +2227,8 @@ func (s *GormStore) MarkProviderResourceUsed(resourceID string) {
 	if resourceID == "" {
 		return
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	now := time.Now().UTC()
 	_ = s.db.Model(&ProviderResource{}).
@@ -2226,8 +2240,8 @@ func (s *GormStore) StartCall(ctx context.Context, project Project, key APIKey, 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var call CallContext
 	requestID := NewID("req")
@@ -2307,8 +2321,8 @@ func (s *GormStore) StartCall(ctx context.Context, project Project, key APIKey, 
 
 func (s *GormStore) FinishCall(call CallContext, route RouteSelection, usage Usage, statusCode int, errorCode string, clientIP string, userAgent string) {
 	_ = s.stopInFlightLeaseHeartbeat(call.RequestID)
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 	usage = priceUsage(call.Model, usage)
 	now := time.Now().UTC()
 	err := s.db.Transaction(func(tx *gorm.DB) error {
@@ -2386,8 +2400,8 @@ func (s *GormStore) FinishCall(call CallContext, route RouteSelection, usage Usa
 }
 
 func (s *GormStore) RecordPlaygroundRequest(call CallContext, route RouteSelection, statusCode int, errorCode string, clientIP string, userAgent string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	_ = s.db.Create(&RequestLog{
 		ID:                 NewID("log"),
@@ -2588,8 +2602,8 @@ func (s *GormStore) UsageTimeseries(days int) []map[string]any {
 }
 
 func (s *GormStore) GenerateBillingPeriod(period string) (map[string]any, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	period = normalizeBillingPeriod(period, time.Now().UTC())
 	var records []UsageRecord
@@ -2793,8 +2807,8 @@ func (s *GormStore) RecordAuditEvent(event AuditEvent) {
 }
 
 func (s *GormStore) CreateResource(kind string, resource AdminResource) AdminResource {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	now := time.Now().UTC()
 	if resource.ID == "" {
@@ -2822,8 +2836,8 @@ func (s *GormStore) ListResources(kind string) []AdminResource {
 }
 
 func (s *GormStore) UpdateResource(kind string, id string, patch AdminResource) (AdminResource, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var resource AdminResource
 	if err := s.db.First(&resource, "kind = ? AND id = ?", kind, id).Error; err != nil {
@@ -2844,8 +2858,8 @@ func (s *GormStore) UpdateResource(kind string, id string, patch AdminResource) 
 }
 
 func (s *GormStore) DeleteResource(kind string, id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var resource AdminResource
 	if err := s.db.First(&resource, "kind = ? AND id = ?", kind, id).Error; err != nil {
@@ -2855,8 +2869,8 @@ func (s *GormStore) DeleteResource(kind string, id string) error {
 }
 
 func (s *GormStore) RunMonitor(id string) (MonitorRunResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var monitor AdminResource
 	if err := s.db.First(&monitor, "kind = ? AND id = ?", "monitors", id).Error; err != nil {
@@ -2973,8 +2987,8 @@ func (s *GormStore) RunMonitor(id string) (MonitorRunResult, error) {
 }
 
 func (s *GormStore) CreateApprovalRequest(request ApprovalRequest) ApprovalRequest {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	if request.ID == "" {
 		request.ID = NewID("apr")
@@ -3004,8 +3018,8 @@ func (s *GormStore) GetApprovalRequest(id string) (ApprovalRequest, error) {
 }
 
 func (s *GormStore) UpdateApprovalRequestStatus(id string, status string, decidedBy string, reason string) (ApprovalRequest, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var item ApprovalRequest
 	if err := s.db.First(&item, "id = ?", id).Error; err != nil {
@@ -3026,8 +3040,8 @@ func (s *GormStore) UpdateApprovalRequestStatus(id string, status string, decide
 }
 
 func (s *GormStore) CreateAdminUser(user AdminUser, password string) (AdminUser, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 	return createAdminUser(s.db, user, password)
 }
 
@@ -3041,8 +3055,8 @@ func (s *GormStore) ListAdminUsers() []AdminUser {
 }
 
 func (s *GormStore) UpdateAdminUser(id string, patch AdminUser, password string) (AdminUser, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var user AdminUser
 	if err := s.db.First(&user, "id = ?", id).Error; err != nil {
@@ -3099,8 +3113,8 @@ func (s *GormStore) UpdateAdminUser(id string, patch AdminUser, password string)
 }
 
 func (s *GormStore) DeleteAdminUser(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
 		var user AdminUser
@@ -3141,8 +3155,8 @@ func ensureAnotherActivePlatformAdmin(db *gorm.DB, excludedUserID string) error 
 }
 
 func (s *GormStore) CreateAdminPasswordResetToken(userID string, createdBy string, ttl time.Duration) (string, AdminPasswordResetToken, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var user AdminUser
 	if err := s.db.First(&user, "id = ?", userID).Error; err != nil {
@@ -3165,8 +3179,8 @@ func (s *GormStore) CreateAdminPasswordResetToken(userID string, createdBy strin
 }
 
 func (s *GormStore) ResetAdminUserPassword(token string, password string) (AdminUser, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	if strings.TrimSpace(token) == "" || strings.TrimSpace(password) == "" {
 		return AdminUser{}, NewHTTPError(400, "invalid_reset_request", "token and password are required")
@@ -3205,8 +3219,8 @@ func (s *GormStore) ResetAdminUserPassword(token string, password string) (Admin
 }
 
 func (s *GormStore) AuthenticateAdminUser(identity string, password string, ttl time.Duration) (AdminUser, AdminSession, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	identity = strings.ToLower(strings.TrimSpace(identity))
 	var user AdminUser
@@ -3249,8 +3263,8 @@ func (s *GormStore) AuthenticateAdminUser(identity string, password string, ttl 
 }
 
 func (s *GormStore) CreateAdminSession(userID string, ttl time.Duration) (AdminUser, AdminSession, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var user AdminUser
 	if err := s.db.First(&user, "id = ?", userID).Error; err != nil {
@@ -3281,8 +3295,8 @@ func (s *GormStore) CreateAdminSession(userID string, ttl time.Duration) (AdminU
 }
 
 func (s *GormStore) ValidateAdminSession(token string) (AdminUser, bool) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var session AdminSession
 	if err := s.db.First(&session, "token = ?", token).Error; err != nil {
@@ -3300,8 +3314,8 @@ func (s *GormStore) ValidateAdminSession(token string) (AdminUser, bool) {
 }
 
 func (s *GormStore) RevokeAdminSession(token string) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 	_ = s.db.Delete(&AdminSession{}, "token = ?", token).Error
 }
 
@@ -3310,8 +3324,8 @@ func (s *GormStore) CreateSQLiteBackup(createdBy string, expireDays int) (SQLite
 		return s.CreatePostgreSQLBackup(createdBy, expireDays)
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	now := time.Now().UTC()
 	backupID := NewID("bak")
@@ -3371,8 +3385,8 @@ func (s *GormStore) CreateSQLiteBackup(createdBy string, expireDays int) (SQLite
 }
 
 func (s *GormStore) ListSQLiteBackups() []SQLiteBackupRecord {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var records []SQLiteBackupRecord
 	_ = s.db.Order("created_at desc").Find(&records).Error
@@ -3380,8 +3394,8 @@ func (s *GormStore) ListSQLiteBackups() []SQLiteBackupRecord {
 }
 
 func (s *GormStore) GetSQLiteBackup(id string) (SQLiteBackupRecord, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 	return s.getSQLiteBackupLocked(id)
 }
 
@@ -3390,8 +3404,8 @@ func (s *GormStore) RestoreSQLiteBackup(id string, restoredBy string) (SQLiteBac
 		return s.RestorePostgreSQLBackup(id, restoredBy)
 	}
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	record, err := s.getSQLiteBackupLocked(id)
 	if err != nil {
@@ -3430,8 +3444,8 @@ func (s *GormStore) RestoreSQLiteBackup(id string, restoredBy string) (SQLiteBac
 }
 
 func (s *GormStore) DeleteSQLiteBackup(id string) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	record, err := s.getSQLiteBackupLocked(id)
 	if err != nil {
@@ -3541,8 +3555,8 @@ func fileSHA256(path string) (string, error) {
 }
 
 func (s *GormStore) AccessibleModels(key APIKey) []Model {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+	s.lock()
+	defer s.unlock()
 
 	var privateKey APIKey
 	if err := s.db.First(&privateKey, "id = ?", key.ID).Error; err != nil {
@@ -3679,11 +3693,13 @@ func (s *GormStore) checkRuntimeBudget(tx *gorm.DB, project Project) error {
 	if err := tx.Where("kind = ? AND status = ?", "budgets", StatusActive).Find(&budgets).Error; err != nil {
 		return err
 	}
+	hasBudget := false
 	for _, budget := range budgets {
-		if !budgetEnforced(budget) {
+		if !budgetAppliesToProject(budget, project, costCenter) {
 			continue
 		}
-		if !budgetAppliesToProject(budget, project, costCenter) {
+		hasBudget = true
+		if !budgetEnforced(budget) {
 			continue
 		}
 		if budgetPeriod := strings.TrimSpace(stringField(budget.Fields, "period_ref")); budgetPeriod != "" && normalizeBillingPeriod(budgetPeriod, now) != period {
@@ -3701,7 +3717,41 @@ func (s *GormStore) checkRuntimeBudget(tx *gorm.DB, project Project) error {
 			return ErrBudgetExceeded
 		}
 	}
+	// ponytail: fallback to cost center monthly_budget_usd when no budgets resource exists for this CC
+	if hasBudget || costCenter == "" {
+		return nil
+	}
+	cc := findCostCenterByCode(tx, costCenter)
+	if cc == nil {
+		return nil
+	}
+	amount := float64Field(cc.Fields, "monthly_budget_usd")
+	if amount <= 0 {
+		return nil
+	}
+	used, err := s.runtimeBudgetUsed(tx, AdminResource{
+		Fields: map[string]any{
+			"scope":       "cost_center",
+			"cost_center": costCenter,
+		},
+	}, period)
+	if err != nil {
+		return err
+	}
+	if used >= amount {
+		return ErrBudgetExceeded
+	}
 	return nil
+}
+
+// ponytail: lookup cost center by code, all dbs store fields as text so LIKE works everywhere
+func findCostCenterByCode(tx *gorm.DB, code string) *AdminResource {
+	var cc AdminResource
+	if err := tx.Where("kind = ? AND status = ? AND fields LIKE ?",
+		"cost-centers", StatusActive, `%"code":"`+code+`"%`).First(&cc).Error; err != nil {
+		return nil
+	}
+	return &cc
 }
 
 func (s *GormStore) runtimeBudgetUsed(tx *gorm.DB, budget AdminResource, period string) (float64, error) {
@@ -4024,6 +4074,7 @@ func updateBudgetsFromUsage(tx *gorm.DB, period string, costCenterTotals map[str
 		return err
 	}
 	now := time.Now().UTC()
+	budgetedCCs := map[string]bool{}
 	for _, budget := range budgets {
 		scope := strings.ToLower(strings.TrimSpace(stringField(budget.Fields, "scope")))
 		scopeID := strings.TrimSpace(stringField(budget.Fields, "scope_id"))
@@ -4080,6 +4131,52 @@ func updateBudgetsFromUsage(tx *gorm.DB, period string, costCenterTotals map[str
 			}).Error; err != nil {
 				return err
 			}
+		}
+		if scope == "cost_center" || scope == "cost-center" {
+			budgetedCCs[scopeID] = true
+		}
+	}
+	// ponytail: fallback to cost center monthly_budget_usd for uncovered cost centers
+	var ccs []AdminResource
+	if err := tx.Where("kind = ? AND status = ?", "cost-centers", StatusActive).Find(&ccs).Error; err != nil {
+		return err
+	}
+	for _, cc := range ccs {
+		code := strings.TrimSpace(stringField(cc.Fields, "code"))
+		if code == "" || budgetedCCs[code] {
+			continue
+		}
+		amount := float64Field(cc.Fields, "monthly_budget_usd")
+		if amount <= 0 {
+			continue
+		}
+		used := costCenterTotals[code]
+		cc.Fields["used_usd"] = roundMoney(used)
+		cc.Fields["remaining_usd"] = roundMoney(amount - used)
+		cc.Fields["usage_percent"] = float64(0)
+		if amount > 0 {
+			cc.Fields["usage_percent"] = roundMoney(used / amount * 100)
+		}
+		cc.Fields["last_calculated_period"] = period
+		cc.UpdatedAt = now
+		if err := tx.Save(&cc).Error; err != nil {
+			return err
+		}
+		warnPercent := float64Field(cc.Fields, "warn_percent")
+		if warnPercent <= 0 {
+			warnPercent = 80
+		}
+		if amount > 0 && used/amount*100 >= warnPercent {
+			_ = tx.Create(&AlertEvent{
+				ID:         NewID("alt"),
+				ScopeType:  "cost_center",
+				ScopeID:    cc.ID,
+				Severity:   "warning",
+				Code:       "budget_warn_threshold",
+				Message:    fmt.Sprintf("成本中心 %s 月预算已达 %.2f%%（已用 %.2f / 预算 %.2f，%s）", cc.Name, used/amount*100, used, amount, period),
+				ResourceID: code,
+				CreatedAt:  now,
+			})
 		}
 	}
 	return nil
