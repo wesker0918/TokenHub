@@ -1,0 +1,10 @@
+general_settings:
+  master_key: ${LITELLM_MASTER_KEY}
+  forward_client_headers_to_llm_api: true
+  forward_llm_provider_auth_headers: true
+
+model_list:
+  - model_name: "*"
+    litellm_params:
+      model: openai/*
+      api_base: http://tokenhub-backend:8080/v1

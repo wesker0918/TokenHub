@@ -20,6 +20,7 @@ NEXT_BIN="$FRONTEND_DIR/node_modules/.bin/next"
 
 BACKEND_PID=""
 FRONTEND_PID=""
+LITELLM_PID=""
 
 log() {
   printf '[TokenHub] %s\n' "$*"
@@ -66,6 +67,32 @@ kill_tree() {
   fi
 }
 
+
+start_litellm() {
+  if ! command -v litellm >/dev/null 2>&1; then
+    log "litellm not found, skipping. Install: pip install 'litellm[proxy]'"
+    return
+  fi
+  local port="${LITELLM_PORT:-4000}"
+  local tokenhub_url="${TOKENHUB_API_BASE:-http://localhost:8080/v1}"
+  local config="$ROOT_DIR/deploy/.litellm_dev_config.yaml"
+  mkdir -p "$(dirname "$config")"
+  cat > "$config" << LITELLM_YAML
+general_settings:
+  master_key: ${LITELLM_MASTER_KEY:-sk-litellm-dev}
+  forward_client_headers_to_llm_api: true
+  forward_llm_provider_auth_headers: true
+model_list:
+  - model_name: "*"
+    litellm_params:
+      model: openai/*
+      api_base: ${tokenhub_url}
+LITELLM_YAML
+  litellm --config "$config" --port "$port" &
+  LITELLM_PID=$!
+  log "LiteLLM started PID=$LITELLM_PID on http://localhost:$port"
+}
+
 cleanup() {
   local code=$?
 
@@ -81,6 +108,13 @@ cleanup() {
     kill_tree "$BACKEND_PID"
   fi
 
+	if [ -n "$LITELLM_PID" ] && kill -0 "$LITELLM_PID" >/dev/null 2>&1; then
+	  log "Stopping LiteLLM PID=$LITELLM_PID"
+	  kill_tree "$LITELLM_PID"
+	  rm -f "$ROOT_DIR/deploy/.litellm_dev_config.yaml"
+	  fi
+
+	  wait "$LITELLM_PID" >/dev/null 2>&1 || true
   wait "$FRONTEND_PID" >/dev/null 2>&1 || true
   wait "$BACKEND_PID" >/dev/null 2>&1 || true
 
@@ -125,13 +159,16 @@ log "Starting frontend: http://localhost:$FRONTEND_PORT"
 ) &
 FRONTEND_PID=$!
 
+	start_litellm
+
 cat <<EOF
 
 TokenHub started:
   Backend API:  $TOKENHUB_PUBLIC_BASE_URL
   Frontend:     http://localhost:$FRONTEND_PORT
+	  LiteLLM:      http://localhost:${LITELLM_PORT:-4000}  (Anthropic + OpenAI compatible)
 
-Press Ctrl-C to stop both services.
+Press Ctrl-C to stop all services.
 EOF
 
 while true; do
@@ -140,6 +177,12 @@ while true; do
     wait "$BACKEND_PID" || exit $?
     exit 0
   fi
+
+	  if [ -n "$LITELLM_PID" ] && ! kill -0 "$LITELLM_PID" >/dev/null 2>&1; then
+	    log "LiteLLM exited"
+	    wait "$LITELLM_PID" || true
+	  fi
+
 
   if ! kill -0 "$FRONTEND_PID" >/dev/null 2>&1; then
     log "Frontend service exited"

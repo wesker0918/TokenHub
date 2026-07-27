@@ -73,3 +73,18 @@ volumes:
 networks:
   tokenhub:
     name: tokenhub
+
+  litellm:
+    image: ghcr.io/berriai/litellm:main-latest
+    container_name: tokenhub-litellm
+    restart: unless-stopped
+    ports:
+      - "${LITELLM_PORT:-4000}:4000"
+    volumes:
+      - ./litellm_config.yaml:/app/config.yaml:ro
+    environment:
+      LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-litellm-change-me}
+    depends_on:
+      - tokenhub-backend
+    networks:
+      - tokenhub

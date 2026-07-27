@@ -942,15 +942,14 @@ func (s *Server) writeRouteHeaders(w http.ResponseWriter, call CallContext, rout
 }
 
 func (s *Server) authenticate(r *http.Request) (Project, APIKey, error) {
-	auth := r.Header.Get("authorization")
-	if auth == "" {
+	raw := strings.TrimSpace(strings.TrimPrefix(r.Header.Get("authorization"), "Bearer "))
+	if raw == "" {
+		raw = r.Header.Get("x-api-key")
+	}
+	if raw == "" {
 		return Project{}, APIKey{}, ErrInvalidAPIKey
 	}
-	const prefix = "Bearer "
-	if !strings.HasPrefix(auth, prefix) {
-		return Project{}, APIKey{}, ErrInvalidAPIKey
-	}
-	return s.store.ValidateAPIKey(strings.TrimSpace(strings.TrimPrefix(auth, prefix)), s.clientIP(r))
+	return s.store.ValidateAPIKey(raw, s.clientIP(r))
 }
 
 func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
