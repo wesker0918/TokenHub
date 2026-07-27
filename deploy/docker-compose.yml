@@ -85,7 +85,7 @@ networks:
       - tokenhub-data:/app/data
     environment:
       LITELLM_MASTER_KEY: ${LITELLM_MASTER_KEY:-sk-litellm-change-me}
-      DATABASE_URL: ${TOKENHUB_DATABASE_URL:-sqlite:///app/data/tokenhub.db}
+      DATABASE_URL: ${TOKENHUB_DATABASE_URL}
     depends_on:
       - tokenhub-backend
     networks:
