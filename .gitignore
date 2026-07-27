@@ -52,3 +52,7 @@ deploy/.litellm_dev_config.yaml
 .claude/
 .spec-workflow/
 CLAUDE.md
+
+# Python
+__pycache__/
+*.pyc
