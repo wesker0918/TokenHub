@@ -15,7 +15,11 @@ LiteLLM 统一网关已上线（BYOK 透传，无状态）：`/v1/messages`（An
 1. **范围**：仅 Gateway 文档页，其他页面不动，沿用现有设计体系精细化。
 2. **组织方式**：页面头部加协议 Tab（`OpenAI 兼容` / `Anthropic (Claude Code)`），整页视角随 Tab 切换。
 3. **权限不变**：所有能看到 Gateway 页的角色（admin / team_leader / user）均可见两个 Tab，Anthropic 内容对所有角色一致。
-4. **LiteLLM 地址注入**：`NEXT_PUBLIC_LITELLM_BASE_URL`（构建期，默认 `http://localhost:4000`），与 `NEXT_PUBLIC_API_BASE_URL` 同模式。
+4. **Base URL 取值**（2026-07-28 修订）：两个 Tab 共用同一个 Base URL（对外只暴露一个统一网关入口）。
+   取值优先级：系统设置 → 基础设置中的 `public_base_url`（管理员可见，gateway 视图按需加载 settings 资源）→
+   回退 `NEXT_PUBLIC_API_BASE_URL`。经 `apiGatewayBaseURL()` 统一补 `/v1` 后缀，
+   **Anthropic Base URL 同样到 `/v1`**（Anthropic SDK 以绝对路径拼接 `/v1/messages`，含 `/v1` 的 base 不会重复）。
+   Anthropic curl 示例为 `{baseURL}/messages`。文案中不出现 LiteLLM，统一称"网关/Base URL"。
 5. **YAGNI**：不加 Anthropic SDK 示例（Claude Code + curl 足够）；管理员 bundle 不加 Anthropic 管理 API（与协议无关）。
 
 ## 信息架构
@@ -70,9 +74,10 @@ anthropicStreamCurl: string;   // 流式 curl
 
 ## 配置同步
 
-- `start.sh`：启动前端前导出 `NEXT_PUBLIC_LITELLM_BASE_URL` 默认值（未设置时）。
-- `deploy/.env.example`：新增 `NEXT_PUBLIC_LITELLM_BASE_URL=http://localhost:4000`。
-- `deploy/docker-compose.yml`：前端服务加同名 build arg + environment。
+~~NEXT_PUBLIC_LITELLM_BASE_URL~~（2026-07-28 修订后废弃）：Base URL 统一来自
+`public_base_url` 系统设置（回退 `NEXT_PUBLIC_API_BASE_URL`），无需新增环境变量。
+开发环境如需让 Anthropic 示例指向本机网关端口，在 系统设置 → 基础设置 中将
+`公开 Base URL` 改为 `http://localhost:4000` 即可。
 
 ## 验收
 

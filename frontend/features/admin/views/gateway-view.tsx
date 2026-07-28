@@ -14,9 +14,6 @@ import { gatewayLLMUsageDocs } from "./gateway-llm-en";
 
 export type GatewayProtocol = "openai" | "anthropic";
 
-export const defaultAnthropicBaseURL =
-  process.env.NEXT_PUBLIC_LITELLM_BASE_URL ?? "http://localhost:4000";
-
 export function GatewayView({
   api,
   data,
@@ -30,8 +27,9 @@ export function GatewayView({
   language: AppLanguage;
   onLanguageChange: (language: AppLanguage) => void;
 }) {
-  const baseURL = apiGatewayBaseURL(api.baseURL);
-  const anthropicBaseURL = defaultAnthropicBaseURL;
+  const settingsPublicBaseURL = data.resources["settings"]?.[0]?.fields?.public_base_url;
+  const baseURL = apiGatewayBaseURL(typeof settingsPublicBaseURL === "string" && settingsPublicBaseURL ? settingsPublicBaseURL : api.baseURL);
+  const anthropicBaseURL = baseURL;
   const activeRoutes = data.routes.filter((route) => route.status === "active").length;
   const callableModels = playgroundModels(data);
   const sampleModel = callableModels.find((model) => activeRouteCount(model.name, data) > 0)?.name ?? callableModels[0]?.name ?? "gpt-4.1-mini";
@@ -349,7 +347,7 @@ export function buildGatewayDocStats({
     "temperature": 0.7,
     "stream": false
   }'`;
-  const anthropicCurl = `curl -X POST "${anthropicBaseURL}/v1/messages" \\
+  const anthropicCurl = `curl -X POST "${anthropicBaseURL}/messages" \\
   -H "${xApiKeyAuthHeader}" \\
   -H "anthropic-version: ${anthropicVersion}" \\
   -H "Content-Type: application/json" \\
@@ -360,7 +358,7 @@ export function buildGatewayDocStats({
       {"role": "user", "content": "Introduce TokenHub in two concise sentences."}
     ]
   }'`;
-  const anthropicStreamCurl = `curl -N -X POST "${anthropicBaseURL}/v1/messages" \\
+  const anthropicStreamCurl = `curl -N -X POST "${anthropicBaseURL}/messages" \\
   -H "${xApiKeyAuthHeader}" \\
   -H "anthropic-version: ${anthropicVersion}" \\
   -H "Content-Type: application/json" \\

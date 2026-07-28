@@ -76,6 +76,9 @@ export function loadPlanForView(user: AdminUser, view: ViewKey): LoadPlan {
       plan.keys = can("api-keys");
       plan.routes = can("routes");
       plan.logs = can("audit");
+      if (can("settings")) {
+        addResourceDependency(plan, "settings");
+      }
       break;
     case "usage":
       plan.overview = true;
