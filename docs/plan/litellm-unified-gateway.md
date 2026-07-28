@@ -199,7 +199,10 @@ curl http://localhost:4000/v1/messages \
 
 ---
 
-## 后续：Gateway 接口文档 Anthropic 兼容补充（**未实施**）
+## 后续：Gateway 接口文档 Anthropic 兼容补充（**已被取代**）
+
+> 本节为早期的"分组并列"方案，其中的 curl 示例会指向 TokenHub baseURL（404）。
+> 实际实施采用协议 Tab 切换方案，见 `docs/plan/gateway-anthropic-docs-design.md`。
 
 ### 现状
 
