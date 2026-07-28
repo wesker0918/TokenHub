@@ -1745,6 +1745,31 @@ func TestAdminLoginAndUserManagement(t *testing.T) {
 	}
 }
 
+func TestAdminOverviewIncludesPublicBaseURL(t *testing.T) {
+	app := newTestServer()
+	login := doJSON(t, app, http.MethodPost, "/api/admin/auth/login", map[string]any{
+		"identity": "admin@tokenhub.local",
+		"password": "admin123456",
+	}, "")
+	if login.Code != http.StatusOK {
+		t.Fatalf("expected login 200, got %d: %s", login.Code, login.Body)
+	}
+	var payload struct {
+		Token string `json:"token"`
+	}
+	if err := json.Unmarshal([]byte(login.Body), &payload); err != nil {
+		t.Fatal(err)
+	}
+
+	overview := doJSON(t, app, http.MethodGet, "/api/admin/overview", nil, payload.Token)
+	if overview.Code != http.StatusOK {
+		t.Fatalf("expected overview 200, got %d: %s", overview.Code, overview.Body)
+	}
+	if !strings.Contains(overview.Body, `"public_base_url":"http://localhost:8080"`) {
+		t.Fatalf("expected overview summary to include seeded public_base_url: %s", overview.Body)
+	}
+}
+
 func TestAdminAuthIdentityProvidersListActiveOAuthSources(t *testing.T) {
 	store := NewMemoryStore()
 	store.CreateResource("identity-providers", AdminResource{
@@ -4278,9 +4303,9 @@ func TestCostCenterBudgetFallbackBlocksRuntimeCalls(t *testing.T) {
 		Name:   "bedi",
 		Status: StatusActive,
 		Fields: map[string]any{
-			"code":                "bedi",
-			"monthly_budget_usd":  0.2,
-			"owner":               "usr_admin",
+			"code":               "bedi",
+			"monthly_budget_usd": 0.2,
+			"owner":              "usr_admin",
 		},
 	})
 	store.CreateResource("teams", AdminResource{
@@ -4339,8 +4364,8 @@ func TestCostCenterBudgetFallbackHonorsAmount(t *testing.T) {
 		Name:   "bedi",
 		Status: StatusActive,
 		Fields: map[string]any{
-			"code":                "bedi",
-			"monthly_budget_usd":  1.0,
+			"code":               "bedi",
+			"monthly_budget_usd": 1.0,
 		},
 	})
 	store.CreateResource("teams", AdminResource{
@@ -4400,8 +4425,8 @@ func TestCostCenterBudgetNoFallbackWhenBudgetExists(t *testing.T) {
 		Name:   "bedi",
 		Status: StatusActive,
 		Fields: map[string]any{
-			"code":                "bedi",
-			"monthly_budget_usd":  0.1, // low fallback, overridden
+			"code":               "bedi",
+			"monthly_budget_usd": 0.1, // low fallback, overridden
 		},
 	})
 	store.CreateResource("teams", AdminResource{
@@ -4471,9 +4496,9 @@ func TestCostCenterBudgetFallbackBillingAlert(t *testing.T) {
 		Name:   "bedi",
 		Status: StatusActive,
 		Fields: map[string]any{
-			"code":                "bedi",
-			"monthly_budget_usd":  1.0,
-			"warn_percent":        50,
+			"code":               "bedi",
+			"monthly_budget_usd": 1.0,
+			"warn_percent":       50,
 		},
 	})
 	store.CreateResource("teams", AdminResource{

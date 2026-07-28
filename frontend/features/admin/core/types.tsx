@@ -12,6 +12,7 @@ export type Summary = {
   route_count?: number;
   active_route_count?: number;
   user_count?: number;
+  public_base_url?: string;
 };
 
 export const DEFAULT_PROJECT_ID = "prj_default";

@@ -1882,6 +1882,7 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	summary := s.usageSummaryForUser(user)
+	summary["public_base_url"] = s.publicBaseURL()
 	summary["api_key_count"] = len(s.filterAPIKeysForUser(user, s.store.ListAPIKeys()))
 	summary["route_count"] = len(routes)
 	summary["active_route_count"] = activeRoutes
@@ -1899,6 +1900,18 @@ func (s *Server) handleAdminOverview(w http.ResponseWriter, r *http.Request) {
 		"model_catalogs":     modelCatalogs,
 		"alerts":             alerts,
 	})
+}
+
+func (s *Server) publicBaseURL() string {
+	settings := s.store.ListResources("settings")
+	if len(settings) > 0 {
+		if value, ok := settings[0].Fields["public_base_url"].(string); ok {
+			if trimmed := strings.TrimSpace(value); trimmed != "" {
+				return trimmed
+			}
+		}
+	}
+	return strings.TrimSpace(s.config.PublicBaseURL)
 }
 
 func (s *Server) handleAdminProjects(w http.ResponseWriter, r *http.Request) {

@@ -27,8 +27,8 @@ export function GatewayView({
   language: AppLanguage;
   onLanguageChange: (language: AppLanguage) => void;
 }) {
-  const settingsPublicBaseURL = data.resources["settings"]?.[0]?.fields?.public_base_url;
-  const baseURL = apiGatewayBaseURL(typeof settingsPublicBaseURL === "string" && settingsPublicBaseURL ? settingsPublicBaseURL : api.baseURL);
+  const settingsPublicBaseURL = data.summary.public_base_url;
+  const baseURL = apiGatewayBaseURL(settingsPublicBaseURL ? settingsPublicBaseURL : api.baseURL);
   const anthropicBaseURL = baseURL;
   const activeRoutes = data.routes.filter((route) => route.status === "active").length;
   const callableModels = playgroundModels(data);

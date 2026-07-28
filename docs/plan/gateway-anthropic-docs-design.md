@@ -16,8 +16,10 @@ LiteLLM 统一网关已上线（BYOK 透传，无状态）：`/v1/messages`（An
 2. **组织方式**：页面头部加协议 Tab（`OpenAI 兼容` / `Anthropic (Claude Code)`），整页视角随 Tab 切换。
 3. **权限不变**：所有能看到 Gateway 页的角色（admin / team_leader / user）均可见两个 Tab，Anthropic 内容对所有角色一致。
 4. **Base URL 取值**（2026-07-28 修订）：两个 Tab 共用同一个 Base URL（对外只暴露一个统一网关入口）。
-   取值优先级：系统设置 → 基础设置中的 `public_base_url`（管理员可见，gateway 视图按需加载 settings 资源）→
-   回退 `NEXT_PUBLIC_API_BASE_URL`。经 `apiGatewayBaseURL()` 统一补 `/v1` 后缀，
+   取值链路：后端 `GET /api/admin/overview` 的 `summary.public_base_url`
+   （来自系统设置 → 基础设置中的 `public_base_url`，空则回退 `TOKENHUB_PUBLIC_BASE_URL`；
+   overview 全角色可读，普通用户也能拿到）→ 前端回退 `NEXT_PUBLIC_API_BASE_URL`。
+   经 `apiGatewayBaseURL()` 统一补 `/v1` 后缀，
    **Anthropic Base URL 同样到 `/v1`**（Anthropic SDK 以绝对路径拼接 `/v1/messages`，含 `/v1` 的 base 不会重复）。
    Anthropic curl 示例为 `{baseURL}/messages`。文案中不出现 LiteLLM，统一称"网关/Base URL"。
 5. **YAGNI**：不加 Anthropic SDK 示例（Claude Code + curl 足够）；管理员 bundle 不加 Anthropic 管理 API（与协议无关）。
