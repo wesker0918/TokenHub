@@ -161,6 +161,7 @@ BACKEND_PID=$!
 log "Starting frontend: http://localhost:$FRONTEND_PORT"
 (
   cd "$FRONTEND_DIR"
+  export NEXT_PUBLIC_LITELLM_BASE_URL="${NEXT_PUBLIC_LITELLM_BASE_URL:-http://localhost:${LITELLM_PORT:-4000}}"
   exec
     "$NEXT_BIN" dev --hostname "$FRONTEND_HOST" --port "$FRONTEND_PORT"
 ) &

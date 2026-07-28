@@ -5,11 +5,17 @@ import { type AdminUser, type ApiContext, type AppData, type AppRole, type Model
 import { activeRouteCount, apiGatewayBaseURL, playgroundModels } from "../domain/formatting";
 import { type AppLanguage, languageOptions } from "../i18n/runtime";
 import { SimpleTable } from "../shared/ui";
+import { gatewayAnthropicDocs } from "./gateway-anthropic-en";
 import { gatewayEnglishDocs } from "./gateway-docs-en";
 import { gatewayJapaneseDocs } from "./gateway-docs-ja";
 import { apiMethodClass, GatewayCodeBlock, GatewayCopyCard, gatewayLanguageLabel } from "./gateway-docs-ui";
 import { gatewayChineseDocs } from "./gateway-docs-zh";
 import { gatewayLLMUsageDocs } from "./gateway-llm-en";
+
+export type GatewayProtocol = "openai" | "anthropic";
+
+export const defaultAnthropicBaseURL =
+  process.env.NEXT_PUBLIC_LITELLM_BASE_URL ?? "http://localhost:4000";
 
 export function GatewayView({
   api,
@@ -25,11 +31,17 @@ export function GatewayView({
   onLanguageChange: (language: AppLanguage) => void;
 }) {
   const baseURL = apiGatewayBaseURL(api.baseURL);
+  const anthropicBaseURL = defaultAnthropicBaseURL;
   const activeRoutes = data.routes.filter((route) => route.status === "active").length;
   const callableModels = playgroundModels(data);
   const sampleModel = callableModels.find((model) => activeRouteCount(model.name, data) > 0)?.name ?? callableModels[0]?.name ?? "gpt-4.1-mini";
   const keyHint = data.keys[0] ? `${data.keys[0].key_prefix}...${data.keys[0].key_suffix}` : "YOUR_TOKENHUB_API_KEY";
-  const docBundle = gatewayDocBundle({ language, baseURL, keyHint, sampleModel, activeRoutes, data, callableModels, role: appRole(user.role) });
+  const role = appRole(user.role);
+  const stats = buildGatewayDocStats({ baseURL, anthropicBaseURL, keyHint, sampleModel, activeRoutes, data, callableModels });
+  const openAIBundle = gatewayDocBundle({ language, stats, role });
+  const anthropicBundle = gatewayAnthropicDocs({ language, ...stats });
+  const [protocol, setProtocol] = useState<GatewayProtocol>("openai");
+  const docBundle = protocol === "openai" ? openAIBundle : anthropicBundle;
   const [activeDocID, setActiveDocID] = useState(docBundle.defaultDocID ?? "quickstart");
   const allDocs = docBundle.groups.flatMap((group) => group.items);
   const activeDoc = allDocs.find((item) => item.id === activeDocID) ?? allDocs[0]!;
@@ -40,6 +52,11 @@ export function GatewayView({
       setActiveDocID(defaultDocID);
     }
   }, [activeDocID, allDocs, defaultDocID]);
+
+  function selectProtocol(next: GatewayProtocol) {
+    setProtocol(next);
+    setActiveDocID((next === "openai" ? openAIBundle : anthropicBundle).defaultDocID ?? "quickstart");
+  }
 
   return (
     <div className="gateway-docs">
@@ -52,24 +69,44 @@ export function GatewayView({
               <h2>{docBundle.title}</h2>
               <p>{docBundle.description}</p>
             </div>
-            <div className="api-doc-language-switcher" aria-label={docBundle.languageLabel}>
-              {languageOptions.map((option) => (
+            <div className="api-doc-head-controls">
+              <div className="api-doc-language-switcher api-doc-protocol-switcher" aria-label={docBundle.protocolLabel ?? "Protocol"}>
                 <button
-                  aria-pressed={language === option.value}
-                  className={language === option.value ? "active" : ""}
-                  key={option.value}
-                  onClick={() => onLanguageChange(option.value)}
+                  aria-pressed={protocol === "openai"}
+                  className={protocol === "openai" ? "active" : ""}
+                  onClick={() => selectProtocol("openai")}
                   type="button"
                 >
-                  {gatewayLanguageLabel(option.value)}
+                  OpenAI
                 </button>
-              ))}
+                <button
+                  aria-pressed={protocol === "anthropic"}
+                  className={protocol === "anthropic" ? "active anthropic" : "anthropic"}
+                  onClick={() => selectProtocol("anthropic")}
+                  type="button"
+                >
+                  Anthropic
+                </button>
+              </div>
+              <div className="api-doc-language-switcher" aria-label={docBundle.languageLabel}>
+                {languageOptions.map((option) => (
+                  <button
+                    aria-pressed={language === option.value}
+                    className={language === option.value ? "active" : ""}
+                    key={option.value}
+                    onClick={() => onLanguageChange(option.value)}
+                    type="button"
+                  >
+                    {gatewayLanguageLabel(option.value)}
+                  </button>
+                ))}
+              </div>
             </div>
           </header>
 
           <section className="api-doc-quick-grid" aria-label={docBundle.quickInfoLabel}>
-            <GatewayCopyCard label={docBundle.quickCards.baseURL} value={baseURL} />
-            <GatewayCopyCard label={docBundle.quickCards.authorization} value={`Bearer ${keyHint}`} />
+            <GatewayCopyCard label={docBundle.quickCards.baseURL} value={protocol === "openai" ? baseURL : anthropicBaseURL} />
+            <GatewayCopyCard label={docBundle.quickCards.authorization} value={protocol === "openai" ? `Bearer ${keyHint}` : keyHint} />
             <GatewayCopyCard label={docBundle.quickCards.sampleModel} value={sampleModel} />
             <article className="gateway-copy-card api-doc-config-card">
               <span>{docBundle.quickCards.currentConfig}</span>
@@ -127,6 +164,7 @@ export type GatewayDocBundle = {
   title: string;
   description: string;
   languageLabel: string;
+  protocolLabel?: string;
   quickInfoLabel: string;
   quickCards: {
     baseURL: string;
@@ -279,34 +317,26 @@ export function GatewayDocTitle({ doc }: { doc: GatewayDocItem }) {
   );
 }
 
-export function gatewayDocBundle({
-  language,
+export function buildGatewayDocStats({
   baseURL,
+  anthropicBaseURL,
   keyHint,
   sampleModel,
   activeRoutes,
   data,
   callableModels,
-  role,
 }: {
-  language: AppLanguage;
   baseURL: string;
+  anthropicBaseURL: string;
   keyHint: string;
   sampleModel: string;
   activeRoutes: number;
   data: AppData;
   callableModels: Model[];
-  role: AppRole;
-}): GatewayDocBundle {
+}): GatewayDocStats {
   const authHeader = `Authorization: Bearer ${keyHint}`;
-  const activeRouteCountValue = activeRoutes || data.summary.active_route_count || 0;
-  const apiKeyCount = data.keys.length || data.summary.api_key_count || 0;
-  const projectCount = data.projects.length;
-  const userCount = data.users.length || data.summary.user_count || 0;
-  const providerCount = data.providers.length;
-  const routeCount = data.routes.length;
-  const requestLogCount = data.logs.length;
-  const visibleModelCount = callableModels.length;
+  const xApiKeyAuthHeader = `x-api-key: ${keyHint}`;
+  const anthropicVersion = "2023-06-01";
   const chatCurl = `curl -X POST "${baseURL}/chat/completions" \\
   -H "${authHeader}" \\
   -H "Content-Type: application/json" \\
@@ -319,40 +349,64 @@ export function gatewayDocBundle({
     "temperature": 0.7,
     "stream": false
   }'`;
+  const anthropicCurl = `curl -X POST "${anthropicBaseURL}/v1/messages" \\
+  -H "${xApiKeyAuthHeader}" \\
+  -H "anthropic-version: ${anthropicVersion}" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "${sampleModel}",
+    "max_tokens": 1024,
+    "messages": [
+      {"role": "user", "content": "Introduce TokenHub in two concise sentences."}
+    ]
+  }'`;
+  const anthropicStreamCurl = `curl -N -X POST "${anthropicBaseURL}/v1/messages" \\
+  -H "${xApiKeyAuthHeader}" \\
+  -H "anthropic-version: ${anthropicVersion}" \\
+  -H "Content-Type: application/json" \\
+  -d '{
+    "model": "${sampleModel}",
+    "max_tokens": 1024,
+    "messages": [
+      {"role": "user", "content": "Introduce TokenHub in two concise sentences."}
+    ],
+    "stream": true
+  }'`;
 
-  const commonEN = gatewayEnglishDocs({
+  return {
     baseURL,
     keyHint,
     authHeader,
     sampleModel,
     chatCurl,
-    activeRouteCountValue,
-    apiKeyCount,
-    projectCount,
-    userCount,
-    providerCount,
-    routeCount,
-    requestLogCount,
-    visibleModelCount,
-  });
+    anthropicBaseURL,
+    xApiKeyAuthHeader,
+    anthropicVersion,
+    anthropicCurl,
+    anthropicStreamCurl,
+    activeRouteCountValue: activeRoutes || data.summary.active_route_count || 0,
+    apiKeyCount: data.keys.length || data.summary.api_key_count || 0,
+    projectCount: data.projects.length,
+    userCount: data.users.length || data.summary.user_count || 0,
+    providerCount: data.providers.length,
+    routeCount: data.routes.length,
+    requestLogCount: data.logs.length,
+    visibleModelCount: callableModels.length,
+  };
+}
+
+export function gatewayDocBundle({
+  language,
+  stats,
+  role,
+}: {
+  language: AppLanguage;
+  stats: GatewayDocStats;
+  role: AppRole;
+}): GatewayDocBundle {
+  const commonEN = gatewayEnglishDocs(stats);
   if (role === "user" || role === "team_leader") {
-    return gatewayLLMUsageDocs({
-      language,
-      role,
-      baseURL,
-      keyHint,
-      authHeader,
-      sampleModel,
-      chatCurl,
-      activeRouteCountValue,
-      apiKeyCount,
-      projectCount,
-      userCount,
-      providerCount,
-      routeCount,
-      requestLogCount,
-      visibleModelCount,
-    });
+    return gatewayLLMUsageDocs({ language, role, ...stats });
   }
   if (language === "zh-CN") return gatewayChineseDocs(commonEN);
   if (language === "ja") return gatewayJapaneseDocs(commonEN);
@@ -365,6 +419,11 @@ export type GatewayDocStats = {
   authHeader: string;
   sampleModel: string;
   chatCurl: string;
+  anthropicBaseURL: string;
+  xApiKeyAuthHeader: string;
+  anthropicVersion: string;
+  anthropicCurl: string;
+  anthropicStreamCurl: string;
   activeRouteCountValue: number;
   apiKeyCount: number;
   projectCount: number;

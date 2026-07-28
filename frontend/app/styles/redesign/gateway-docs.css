@@ -445,3 +445,26 @@
 .api-doc-model-list {
   margin-top: 0;
 }
+
+.api-doc-head-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+
+.gateway-docs {
+  --anthropic: #c15f3c;
+  --anthropic-weak: color-mix(in srgb, var(--anthropic) 12%, transparent);
+}
+
+.api-doc-protocol-switcher button.anthropic:hover,
+.api-doc-protocol-switcher button.anthropic.active {
+  background: var(--anthropic-weak);
+  color: var(--anthropic);
+}
+
+.api-doc-content-card .gateway-code-block pre {
+  line-height: 1.7;
+}
