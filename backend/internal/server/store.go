@@ -2247,6 +2247,7 @@ func (s *GormStore) StartCall(ctx context.Context, project Project, key APIKey, 
 	requestID := NewID("req")
 	leaseAcquired := false
 	var leaseConfirmedFor time.Duration
+	var breach *budgetBreach
 	err := s.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
 		if err := s.lockScopeForUpdate(tx, "api_key", key.ID); err != nil {
 			return err
@@ -2289,8 +2290,10 @@ func (s *GormStore) StartCall(ctx context.Context, project Project, key APIKey, 
 			exceedsCostQuota(effectiveLimits, &dayCounter.QuotaCounter, &monthCounter.QuotaCounter) {
 			return ErrQuotaExceeded
 		}
-		if err := s.checkRuntimeBudget(tx, project); err != nil {
-			return err
+		var budgetErr error
+		breach, budgetErr = s.checkRuntimeBudget(tx, project)
+		if budgetErr != nil {
+			return budgetErr
 		}
 		dayCounter.Requests++
 		monthCounter.Requests++
@@ -2311,6 +2314,9 @@ func (s *GormStore) StartCall(ctx context.Context, project Project, key APIKey, 
 		return nil
 	})
 	if err != nil {
+		if errors.Is(err, ErrBudgetExceeded) && breach != nil {
+			s.raiseBudgetExceededAlert(*breach)
+		}
 		return CallContext{}, err
 	}
 	if leaseAcquired {
@@ -2395,6 +2401,13 @@ func (s *GormStore) FinishCall(call CallContext, route RouteSelection, usage Usa
 		log.Printf("[tokenhub] failed to finish call request=%s: %v", call.RequestID, err)
 		if releaseErr := s.db.Delete(&InFlightLease{}, "id = ?", call.RequestID).Error; releaseErr != nil {
 			log.Printf("[tokenhub] failed to release API key concurrency lease request=%s: %v", call.RequestID, releaseErr)
+		}
+	}
+	if err == nil {
+		if alertErr := s.db.Transaction(func(tx *gorm.DB) error {
+			return s.evaluateBudgetAlerts(tx, call.Project, now)
+		}); alertErr != nil {
+			log.Printf("[tokenhub] failed to evaluate budget alerts request=%s: %v", call.RequestID, alertErr)
 		}
 	}
 }
@@ -3685,13 +3698,23 @@ func quotaPolicyApplies(scope string, scopeID string, project Project, key APIKe
 	}
 }
 
-func (s *GormStore) checkRuntimeBudget(tx *gorm.DB, project Project) error {
+type budgetBreach struct {
+	scopeType  string
+	scopeID    string
+	resourceID string
+	name       string
+	period     string
+	amount     float64
+	used       float64
+}
+
+func (s *GormStore) checkRuntimeBudget(tx *gorm.DB, project Project) (*budgetBreach, error) {
 	now := time.Now().UTC()
 	period := now.Format("2006-01")
 	costCenter := s.costCenterForProjectWithDB(tx, project)
 	var budgets []AdminResource
 	if err := tx.Where("kind = ? AND status = ?", "budgets", StatusActive).Find(&budgets).Error; err != nil {
-		return err
+		return nil, err
 	}
 	hasBudget := false
 	for _, budget := range budgets {
@@ -3711,13 +3734,138 @@ func (s *GormStore) checkRuntimeBudget(tx *gorm.DB, project Project) error {
 		}
 		used, err := s.runtimeBudgetUsed(tx, budget, period)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if used >= amount {
-			return ErrBudgetExceeded
+			scope := strings.ToLower(strings.TrimSpace(stringField(budget.Fields, "scope")))
+			return &budgetBreach{
+				scopeType:  "budget",
+				scopeID:    budget.ID,
+				resourceID: budgetScopeID(budget, scope),
+				name:       budget.Name,
+				period:     period,
+				amount:     amount,
+				used:       used,
+			}, ErrBudgetExceeded
 		}
 	}
 	// ponytail: fallback to cost center monthly_budget_usd when no budgets resource exists for this CC
+	if hasBudget || costCenter == "" {
+		return nil, nil
+	}
+	cc := findCostCenterByCode(tx, costCenter)
+	if cc == nil {
+		return nil, nil
+	}
+	amount := float64Field(cc.Fields, "monthly_budget_usd")
+	if amount <= 0 {
+		return nil, nil
+	}
+	used, err := s.runtimeBudgetUsed(tx, AdminResource{
+		Fields: map[string]any{
+			"scope":       "cost_center",
+			"cost_center": costCenter,
+		},
+	}, period)
+	if err != nil {
+		return nil, err
+	}
+	if used >= amount {
+		return &budgetBreach{
+			scopeType:  "cost_center",
+			scopeID:    cc.ID,
+			resourceID: costCenter,
+			name:       cc.Name,
+			period:     period,
+			amount:     amount,
+			used:       used,
+		}, ErrBudgetExceeded
+	}
+	return nil, nil
+}
+
+func budgetExceededMessage(breach budgetBreach) string {
+	if breach.scopeType == "cost_center" {
+		return fmt.Sprintf("成本中心 %s 月预算已超支（已用 %.2f / 预算 %.2f，%s）", breach.name, breach.used, breach.amount, breach.period)
+	}
+	return fmt.Sprintf("Budget %s exceeded: used %.2f / %.2f USD for %s", breach.name, breach.used, breach.amount, breach.period)
+}
+
+func budgetWarnMessage(breach budgetBreach) string {
+	percent := float64(0)
+	if breach.amount > 0 {
+		percent = breach.used / breach.amount * 100
+	}
+	if breach.scopeType == "cost_center" {
+		return fmt.Sprintf("成本中心 %s 月预算已达 %.2f%%（已用 %.2f / 预算 %.2f，%s）", breach.name, percent, breach.used, breach.amount, breach.period)
+	}
+	return fmt.Sprintf("Budget %s reached %.2f%% for %s", breach.name, percent, breach.period)
+}
+
+func createBudgetAlertOnce(tx *gorm.DB, breach budgetBreach, code string, severity string, message string) error {
+	id := NewID("alt")
+	createdAt := time.Now().UTC()
+	ps := periodStart(breach.period)
+	return tx.Exec(`
+		INSERT INTO alert_events (id, scope_type, scope_id, severity, code, message, resource_id, created_at)
+		SELECT ?, ?, ?, ?, ?, ?, ?, ?
+		WHERE NOT EXISTS (
+			SELECT 1 FROM alert_events
+			WHERE code = ? AND scope_type = ? AND scope_id = ? AND created_at >= ?
+		)`,
+		id, breach.scopeType, breach.scopeID, severity, code, message, breach.resourceID, createdAt,
+		code, breach.scopeType, breach.scopeID, ps,
+	).Error
+}
+
+// ponytail: runs outside the rejected StartCall transaction so the alert survives the rollback
+func (s *GormStore) raiseBudgetExceededAlert(breach budgetBreach) {
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		return createBudgetAlertOnce(tx, breach, "budget_exceeded", "critical", budgetExceededMessage(breach))
+	}); err != nil {
+		log.Printf("[tokenhub] failed to raise budget_exceeded alert scope=%s/%s: %v", breach.scopeType, breach.scopeID, err)
+	}
+}
+
+// ponytail: evaluates budgets after usage is recorded so warn/exceeded alerts fire in real time
+func (s *GormStore) evaluateBudgetAlerts(tx *gorm.DB, project Project, now time.Time) error {
+	period := now.Format("2006-01")
+	costCenter := s.costCenterForProjectWithDB(tx, project)
+	var budgets []AdminResource
+	if err := tx.Where("kind = ? AND status = ?", "budgets", StatusActive).Find(&budgets).Error; err != nil {
+		return err
+	}
+	hasBudget := false
+	for _, budget := range budgets {
+		if !budgetAppliesToProject(budget, project, costCenter) {
+			continue
+		}
+		hasBudget = true
+		if budgetPeriod := strings.TrimSpace(stringField(budget.Fields, "period_ref")); budgetPeriod != "" && normalizeBillingPeriod(budgetPeriod, now) != period {
+			continue
+		}
+		amount := float64Field(budget.Fields, "amount_usd")
+		if amount <= 0 {
+			continue
+		}
+		used, err := s.runtimeBudgetUsed(tx, budget, period)
+		if err != nil {
+			return err
+		}
+		scope := strings.ToLower(strings.TrimSpace(stringField(budget.Fields, "scope")))
+		breach := budgetBreach{
+			scopeType:  "budget",
+			scopeID:    budget.ID,
+			resourceID: budgetScopeID(budget, scope),
+			name:       budget.Name,
+			period:     period,
+			amount:     amount,
+			used:       used,
+		}
+		if err := raiseBudgetThresholdAlerts(tx, breach, float64Field(budget.Fields, "warn_percent")); err != nil {
+			return err
+		}
+	}
 	if hasBudget || costCenter == "" {
 		return nil
 	}
@@ -3738,8 +3886,30 @@ func (s *GormStore) checkRuntimeBudget(tx *gorm.DB, project Project) error {
 	if err != nil {
 		return err
 	}
-	if used >= amount {
-		return ErrBudgetExceeded
+	breach := budgetBreach{
+		scopeType:  "cost_center",
+		scopeID:    cc.ID,
+		resourceID: costCenter,
+		name:       cc.Name,
+		period:     period,
+		amount:     amount,
+		used:       used,
+	}
+	return raiseBudgetThresholdAlerts(tx, breach, float64Field(cc.Fields, "warn_percent"))
+}
+
+func raiseBudgetThresholdAlerts(tx *gorm.DB, breach budgetBreach, warnPercent float64) error {
+	if breach.amount <= 0 {
+		return nil
+	}
+	if breach.used >= breach.amount {
+		return createBudgetAlertOnce(tx, breach, "budget_exceeded", "critical", budgetExceededMessage(breach))
+	}
+	if warnPercent <= 0 {
+		warnPercent = 80
+	}
+	if breach.used/breach.amount*100 >= warnPercent {
+		return createBudgetAlertOnce(tx, breach, "budget_warn_threshold", "warning", budgetWarnMessage(breach))
 	}
 	return nil
 }

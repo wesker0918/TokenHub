@@ -790,6 +790,289 @@ func TestBudgetExceededBlocksRuntimeCalls(t *testing.T) {
 	}
 }
 
+func TestBudgetExceededRaisesAlert(t *testing.T) {
+	store := NewMemoryStore()
+	project := store.CreateProject(Project{Name: "Budget Alert", CostCenter: "CC-ALERT"})
+	_, secret, err := store.CreateAPIKey(project.ID, APIKey{
+		Name:    "budget-alert-key",
+		Allowed: []string{"gpt-4.1-mini"},
+		Limits:  QuotaLimits{DailyRequests: 100},
+		Status:  StatusActive,
+	}, "thk_budget_alert")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	period := now.Format("2006-01")
+	budget := store.CreateResource("budgets", AdminResource{
+		Name:   "Alerting budget",
+		Status: StatusActive,
+		Fields: map[string]any{
+			"scope":       "cost_center",
+			"scope_id":    "CC-ALERT",
+			"period_ref":  period,
+			"amount_usd":  1,
+			"enforcement": "block",
+		},
+	})
+	if err := store.db.Create(&UsageRecord{
+		ID:          NewID("usage"),
+		RequestID:   NewID("req"),
+		ProjectID:   project.ID,
+		ModelName:   "gpt-4.1-mini",
+		InputTokens: 10,
+		TotalTokens: 10,
+		CostUSD:     1,
+		CreatedAt:   now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	mock := store.AddProvider(Provider{Name: "Mock", Type: ProviderMock, Status: StatusActive, Healthy: true})
+	store.AddModel(Model{Name: "gpt-4.1-mini", Modality: "chat", Status: StatusActive})
+	store.AddRoute(ModelRoute{ModelName: "gpt-4.1-mini", ProviderID: mock.ID, ProviderModel: "mock-chat", Status: StatusActive})
+	app := New(store).Handler()
+
+	for i := 0; i < 2; i++ {
+		blocked := doJSON(t, app, http.MethodPost, "/v1/chat/completions", map[string]any{
+			"model": "gpt-4.1-mini",
+			"messages": []map[string]any{
+				{"role": "user", "content": "budget should block"},
+			},
+		}, secret)
+		if blocked.Code != http.StatusTooManyRequests || !strings.Contains(blocked.Body, "budget_exceeded") {
+			t.Fatalf("expected budget_exceeded, got %d: %s", blocked.Code, blocked.Body)
+		}
+	}
+	var exceeded []AlertEvent
+	for _, alert := range store.ListAlerts() {
+		if alert.Code == "budget_exceeded" {
+			exceeded = append(exceeded, alert)
+		}
+	}
+	if len(exceeded) != 1 {
+		t.Fatalf("expected exactly one budget_exceeded alert (deduped per period), got %+v", exceeded)
+	}
+	if exceeded[0].ScopeType != "budget" || exceeded[0].ScopeID != budget.ID {
+		t.Fatalf("expected alert scoped to budget %s, got %+v", budget.ID, exceeded[0])
+	}
+	if exceeded[0].Severity != "critical" {
+		t.Fatalf("expected critical severity, got %+v", exceeded[0])
+	}
+}
+
+func TestCostCenterFallbackBudgetExceededRaisesAlert(t *testing.T) {
+	store := NewMemoryStore()
+	store.CreateResource("cost-centers", AdminResource{
+		ID:     "cc_alert_fallback",
+		Name:   "bedi",
+		Status: StatusActive,
+		Fields: map[string]any{
+			"code":               "bedi",
+			"monthly_budget_usd": 1.0,
+		},
+	})
+	store.CreateResource("teams", AdminResource{
+		ID:     "team_alert_fallback",
+		Name:   "bedi",
+		Status: StatusActive,
+		Fields: map[string]any{"cost_center": "bedi"},
+	})
+	project := store.CreateProject(Project{Name: "project-alert-fallback", TeamID: "team_alert_fallback"})
+	_, secret, err := store.CreateAPIKey(project.ID, APIKey{
+		Name:    "bedi-alert-key",
+		Allowed: []string{"gpt-4.1-mini"},
+		Limits:  QuotaLimits{DailyRequests: 100},
+		Status:  StatusActive,
+	}, "thk_bedi_alert")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	if err := store.db.Create(&UsageRecord{
+		ID:          NewID("usage"),
+		RequestID:   NewID("req"),
+		ProjectID:   project.ID,
+		ModelName:   "gpt-4.1-mini",
+		InputTokens: 100,
+		TotalTokens: 100,
+		CostUSD:     1.0,
+		CreatedAt:   now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	mock := store.AddProvider(Provider{Name: "Mock", Type: ProviderMock, Status: StatusActive, Healthy: true})
+	store.AddModel(Model{Name: "gpt-4.1-mini", Modality: "chat", Status: StatusActive})
+	store.AddRoute(ModelRoute{ModelName: "gpt-4.1-mini", ProviderID: mock.ID, ProviderModel: "mock-chat", Status: StatusActive})
+	app := New(store).Handler()
+
+	blocked := doJSON(t, app, http.MethodPost, "/v1/chat/completions", map[string]any{
+		"model": "gpt-4.1-mini",
+		"messages": []map[string]any{
+			{"role": "user", "content": "budget fallback should block"},
+		},
+	}, secret)
+	if blocked.Code != http.StatusTooManyRequests || !strings.Contains(blocked.Body, "budget_exceeded") {
+		t.Fatalf("expected budget_exceeded from cost center fallback, got %d: %s", blocked.Code, blocked.Body)
+	}
+	var exceeded []AlertEvent
+	for _, alert := range store.ListAlerts() {
+		if alert.Code == "budget_exceeded" {
+			exceeded = append(exceeded, alert)
+		}
+	}
+	if len(exceeded) != 1 {
+		t.Fatalf("expected exactly one budget_exceeded alert for cost center fallback, got %+v", exceeded)
+	}
+	if exceeded[0].ScopeType != "cost_center" || exceeded[0].ScopeID != "cc_alert_fallback" {
+		t.Fatalf("expected alert scoped to cost center cc_alert_fallback, got %+v", exceeded[0])
+	}
+}
+
+func TestFinishCallRaisesBudgetWarnThresholdAlert(t *testing.T) {
+	store := NewMemoryStore()
+	project := store.CreateProject(Project{Name: "Budget Warn", CostCenter: "CC-WARN"})
+	_, secret, err := store.CreateAPIKey(project.ID, APIKey{
+		Name:    "budget-warn-key",
+		Allowed: []string{"gpt-4.1-mini"},
+		Limits:  QuotaLimits{DailyRequests: 100},
+		Status:  StatusActive,
+	}, "thk_budget_warn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	period := now.Format("2006-01")
+	store.CreateResource("budgets", AdminResource{
+		Name:   "Warn budget",
+		Status: StatusActive,
+		Fields: map[string]any{
+			"scope":        "cost_center",
+			"scope_id":     "CC-WARN",
+			"period_ref":   period,
+			"amount_usd":   1,
+			"warn_percent": 80,
+			"enforcement":  "warn",
+		},
+	})
+	if err := store.db.Create(&UsageRecord{
+		ID:          NewID("usage"),
+		RequestID:   NewID("req"),
+		ProjectID:   project.ID,
+		ModelName:   "gpt-4.1-mini",
+		InputTokens: 10,
+		TotalTokens: 10,
+		CostUSD:     0.85,
+		CreatedAt:   now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	mock := store.AddProvider(Provider{Name: "Mock", Type: ProviderMock, Status: StatusActive, Healthy: true})
+	store.AddModel(Model{Name: "gpt-4.1-mini", Modality: "chat", Status: StatusActive})
+	store.AddRoute(ModelRoute{ModelName: "gpt-4.1-mini", ProviderID: mock.ID, ProviderModel: "mock-chat", Status: StatusActive})
+	app := New(store).Handler()
+
+	for i := 0; i < 2; i++ {
+		resp := doJSON(t, app, http.MethodPost, "/v1/chat/completions", map[string]any{
+			"model": "gpt-4.1-mini",
+			"messages": []map[string]any{
+				{"role": "user", "content": "warn budget call"},
+			},
+		}, secret)
+		if resp.Code != http.StatusOK {
+			t.Fatalf("warn-only budget should allow runtime call, got %d: %s", resp.Code, resp.Body)
+		}
+	}
+	var warn, exceeded []AlertEvent
+	for _, alert := range store.ListAlerts() {
+		switch alert.Code {
+		case "budget_warn_threshold":
+			warn = append(warn, alert)
+		case "budget_exceeded":
+			exceeded = append(exceeded, alert)
+		}
+	}
+	if len(warn) != 1 {
+		t.Fatalf("expected exactly one budget_warn_threshold alert (deduped per period), got %+v", warn)
+	}
+	if warn[0].Severity != "warning" || warn[0].ScopeType != "budget" {
+		t.Fatalf("unexpected warn alert: %+v", warn[0])
+	}
+	if len(exceeded) != 0 {
+		t.Fatalf("budget at 85%% should not raise budget_exceeded, got %+v", exceeded)
+	}
+}
+
+func TestFinishCallRaisesBudgetExceededAlertForSoftBudget(t *testing.T) {
+	store := NewMemoryStore()
+	project := store.CreateProject(Project{Name: "Soft Budget", CostCenter: "CC-SOFT"})
+	_, secret, err := store.CreateAPIKey(project.ID, APIKey{
+		Name:    "soft-budget-key",
+		Allowed: []string{"gpt-4.1-mini"},
+		Limits:  QuotaLimits{DailyRequests: 100},
+		Status:  StatusActive,
+	}, "thk_soft_budget")
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	period := now.Format("2006-01")
+	store.CreateResource("budgets", AdminResource{
+		Name:   "Soft budget",
+		Status: StatusActive,
+		Fields: map[string]any{
+			"scope":       "cost_center",
+			"scope_id":    "CC-SOFT",
+			"period_ref":  period,
+			"amount_usd":  1,
+			"enforcement": "warn",
+		},
+	})
+	if err := store.db.Create(&UsageRecord{
+		ID:          NewID("usage"),
+		RequestID:   NewID("req"),
+		ProjectID:   project.ID,
+		ModelName:   "gpt-4.1-mini",
+		InputTokens: 10,
+		TotalTokens: 10,
+		CostUSD:     1.05,
+		CreatedAt:   now,
+	}).Error; err != nil {
+		t.Fatal(err)
+	}
+	mock := store.AddProvider(Provider{Name: "Mock", Type: ProviderMock, Status: StatusActive, Healthy: true})
+	store.AddModel(Model{Name: "gpt-4.1-mini", Modality: "chat", Status: StatusActive})
+	store.AddRoute(ModelRoute{ModelName: "gpt-4.1-mini", ProviderID: mock.ID, ProviderModel: "mock-chat", Status: StatusActive})
+	app := New(store).Handler()
+
+	resp := doJSON(t, app, http.MethodPost, "/v1/chat/completions", map[string]any{
+		"model": "gpt-4.1-mini",
+		"messages": []map[string]any{
+			{"role": "user", "content": "soft budget over limit"},
+		},
+	}, secret)
+	if resp.Code != http.StatusOK {
+		t.Fatalf("warn-only budget should allow runtime call, got %d: %s", resp.Code, resp.Body)
+	}
+	var warn, exceeded []AlertEvent
+	for _, alert := range store.ListAlerts() {
+		switch alert.Code {
+		case "budget_warn_threshold":
+			warn = append(warn, alert)
+		case "budget_exceeded":
+			exceeded = append(exceeded, alert)
+		}
+	}
+	if len(exceeded) != 1 {
+		t.Fatalf("expected exactly one budget_exceeded alert for soft budget over limit, got %+v", exceeded)
+	}
+	if exceeded[0].Severity != "critical" {
+		t.Fatalf("expected critical severity, got %+v", exceeded[0])
+	}
+	if len(warn) != 0 {
+		t.Fatalf("expected no budget_warn_threshold once budget is exceeded, got %+v", warn)
+	}
+}
+
 func TestRuntimeBudgetUsesActualUsageInsteadOfCachedUsedField(t *testing.T) {
 	store := NewMemoryStore()
 	project := store.CreateProject(Project{Name: "Fresh Budget", CostCenter: "CC-FRESH"})
